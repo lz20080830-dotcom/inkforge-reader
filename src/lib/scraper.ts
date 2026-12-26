@@ -32,6 +32,8 @@ export interface ScrapeOptions {
   encoding?: EncodingOption;
   concurrency?: number;
   delayMs?: number;
+  getConcurrency?: () => number;
+  getDelayMs?: () => number;
   startIndex?: number;
   endIndex?: number;
   fetchCover?: boolean;
@@ -334,6 +336,8 @@ export async function scrapeBook(
     encoding = 'auto',
     concurrency = 3,
     delayMs = 150,
+    getConcurrency,
+    getDelayMs,
     startIndex = 0,
     endIndex = catalog.chapters.length - 1,
     fetchCover = true,
@@ -402,116 +406,179 @@ export async function scrapeBook(
     }
   };
 
-  const worker = async () => {
-    while (true) {
-      if (signal?.aborted) return;
-      await waitWhilePaused();
-      if (signal?.aborted) return;
+  const maxWorkers = isComic ? 4 : 12;
+  const resolveDesiredWorkers = () => {
+    const raw = getConcurrency ? getConcurrency() : concurrency;
+    const num = Number.isFinite(raw) ? Math.round(raw) : concurrency;
+    return Math.max(1, Math.min(maxWorkers, num, targets.length));
+  };
+  const resolveDelayMs = () => {
+    const raw = getDelayMs ? getDelayMs() : delayMs;
+    const num = Number.isFinite(raw) ? Math.round(raw) : delayMs;
+    return Math.max(0, Math.min(5000, num));
+  };
 
-      const idx = nextIdx++;
-      if (idx >= targets.length) return;
-      const ref = targets[idx];
-
-      try {
-        if (isComic) {
-          const comicRes = await fetchSingleComicChapter(
-            { ...ref, index: idx },
-            rule,
-            encoding === 'auto' ? (catalog.detectedEncoding as EncodingOption) || 'auto' : encoding,
-            catalog.url,
-            bookId,
-            knownChapterUrls,
-            signal,
-            60
-          );
-          if (!comicRes.chapter.images || comicRes.chapter.images.length === 0) {
-            throw new Error('未提取到漫画图片');
-          }
-          await putComicImagesBulk(comicRes.images);
-          if (!coverDataUrl && !fallbackCoverBlob && comicRes.firstBlob) {
-            fallbackCoverBlob = comicRes.firstBlob;
-          }
-          results[idx] = comicRes.chapter;
-          totalImages += comicRes.chapter.images.length;
-          done++;
-          const pageTip =
-            comicRes.chapter.pagesFetched && comicRes.chapter.pagesFetched > 1
-              ? `（拼接 ${comicRes.chapter.pagesFetched} 页）`
-              : '';
-          onLog?.({
-            time: nowTime(),
-            level: 'info',
-            message: `[${done}/${targets.length}] ${comicRes.chapter.title}${pageTip} · ${comicRes.chapter.images.length} 图`,
-          });
-        } else {
-          const rawChapter = await fetchSingleChapterWithPagination(
-            { ...ref, index: idx },
-            rule,
-            encoding === 'auto' ? (catalog.detectedEncoding as EncodingOption) || 'auto' : encoding,
-            catalog.url,
-            knownChapterUrls,
-            30
-          );
-          if (rawChapter.paragraphs.length === 0) {
-            throw new Error('未提取到正文内容');
-          }
-          let chapter = rawChapter;
-          let purifiedRemoved = 0;
-          if (applyPurify && activeReplaceRules.length > 0) {
-            const pRes = purifyChapter(rawChapter, purifyCtx, activeReplaceRules);
-            chapter = pRes.chapter;
-            purifiedRemoved = pRes.removedChars;
-          }
-          results[idx] = chapter;
-          totalChars += chapter.wordCount;
-          done++;
-          const pageTip = chapter.pagesFetched && chapter.pagesFetched > 1 ? `（拼接 ${chapter.pagesFetched} 页）` : '';
-          const purifyTip = purifiedRemoved > 0 ? ` · 净化 ${purifiedRemoved} 字` : '';
-          onLog?.({
-            time: nowTime(),
-            level: 'info',
-            message: `[${done}/${targets.length}] ${chapter.title}${pageTip} · ${chapter.wordCount} 字${purifyTip}`,
-          });
-        }
-      } catch (err) {
-        failed++;
-        done++;
-        const msg = err instanceof Error ? err.message : String(err);
-        onLog?.({
-          time: nowTime(),
-          level: 'error',
-          message: `抓取失败《${ref.title}》: ${msg}`,
-        });
-        results[idx] = {
-          index: idx,
-          title: ref.title,
-          sourceUrl: ref.url,
-          paragraphs: isComic ? [] : [`[本章抓取失败: ${msg}]`, `原文链接: ${ref.url}`],
-          ...(isComic ? { images: [] } : {}),
-          wordCount: 0,
-          pagesFetched: 1,
-        };
-      }
-
-      const elapsedSec = Math.max(0.5, (Date.now() - startedAt) / 1000);
-      onProgress?.({
-        phase: 'chapters',
-        done,
-        total: targets.length,
-        failed,
-        currentTitle: ref.title,
-        speedCharsPerSec: Math.round((isComic ? totalImages : totalChars) / elapsedSec),
-      });
-
-      if (delayMs > 0) {
-        await new Promise((r) => setTimeout(r, delayMs));
-      }
+  const sleepDynamic = async () => {
+    const startedWait = Date.now();
+    while (!signal?.aborted && !isPaused?.()) {
+      const targetMs = resolveDelayMs();
+      const elapsed = Date.now() - startedWait;
+      const remain = targetMs - elapsed;
+      if (remain <= 0) return;
+      await new Promise((r) => setTimeout(r, Math.min(100, remain)));
     }
   };
 
-  const maxWorkers = isComic ? 2 : 8;
-  const workerCount = Math.max(1, Math.min(concurrency, maxWorkers, targets.length));
-  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  let activeWorkers = 0;
+  let allDoneResolve: (() => void) | null = null;
+  const allDonePromise = new Promise<void>((resolve) => {
+    allDoneResolve = resolve;
+  });
+
+  const checkFinish = () => {
+    if (activeWorkers === 0 && (signal?.aborted || nextIdx >= targets.length)) {
+      allDoneResolve?.();
+    }
+  };
+
+  const ensureWorkers = () => {
+    if (signal?.aborted || nextIdx >= targets.length) {
+      checkFinish();
+      return;
+    }
+    const desired = resolveDesiredWorkers();
+    while (activeWorkers < desired && nextIdx < targets.length && !signal?.aborted) {
+      spawnWorker();
+    }
+  };
+
+  const spawnWorker = () => {
+    activeWorkers++;
+    void (async () => {
+      try {
+        while (true) {
+          if (signal?.aborted) return;
+          if (activeWorkers > resolveDesiredWorkers()) return;
+          await waitWhilePaused();
+          if (signal?.aborted) return;
+          if (activeWorkers > resolveDesiredWorkers()) return;
+
+          const idx = nextIdx++;
+          if (idx >= targets.length) return;
+          const ref = targets[idx];
+
+          try {
+            if (isComic) {
+              const comicRes = await fetchSingleComicChapter(
+                { ...ref, index: idx },
+                rule,
+                encoding === 'auto' ? (catalog.detectedEncoding as EncodingOption) || 'auto' : encoding,
+                catalog.url,
+                bookId,
+                knownChapterUrls,
+                signal,
+                60
+              );
+              if (!comicRes.chapter.images || comicRes.chapter.images.length === 0) {
+                throw new Error('未提取到漫画图片');
+              }
+              await putComicImagesBulk(comicRes.images);
+              if (!coverDataUrl && !fallbackCoverBlob && comicRes.firstBlob) {
+                fallbackCoverBlob = comicRes.firstBlob;
+              }
+              results[idx] = comicRes.chapter;
+              totalImages += comicRes.chapter.images.length;
+              done++;
+              const pageTip =
+                comicRes.chapter.pagesFetched && comicRes.chapter.pagesFetched > 1
+                  ? `（拼接 ${comicRes.chapter.pagesFetched} 页）`
+                  : '';
+              onLog?.({
+                time: nowTime(),
+                level: 'info',
+                message: `[${done}/${targets.length}] ${comicRes.chapter.title}${pageTip} · ${comicRes.chapter.images.length} 图`,
+              });
+            } else {
+              const rawChapter = await fetchSingleChapterWithPagination(
+                { ...ref, index: idx },
+                rule,
+                encoding === 'auto' ? (catalog.detectedEncoding as EncodingOption) || 'auto' : encoding,
+                catalog.url,
+                knownChapterUrls,
+                30
+              );
+              if (rawChapter.paragraphs.length === 0) {
+                throw new Error('未提取到正文内容');
+              }
+              let chapter = rawChapter;
+              let purifiedRemoved = 0;
+              if (applyPurify && activeReplaceRules.length > 0) {
+                const pRes = purifyChapter(rawChapter, purifyCtx, activeReplaceRules);
+                chapter = pRes.chapter;
+                purifiedRemoved = pRes.removedChars;
+              }
+              results[idx] = chapter;
+              totalChars += chapter.wordCount;
+              done++;
+              const pageTip = chapter.pagesFetched && chapter.pagesFetched > 1 ? `（拼接 ${chapter.pagesFetched} 页）` : '';
+              const purifyTip = purifiedRemoved > 0 ? ` · 净化 ${purifiedRemoved} 字` : '';
+              onLog?.({
+                time: nowTime(),
+                level: 'info',
+                message: `[${done}/${targets.length}] ${chapter.title}${pageTip} · ${chapter.wordCount} 字${purifyTip}`,
+              });
+            }
+          } catch (err) {
+            failed++;
+            done++;
+            const msg = err instanceof Error ? err.message : String(err);
+            onLog?.({
+              time: nowTime(),
+              level: 'error',
+              message: `抓取失败《${ref.title}》: ${msg}`,
+            });
+            results[idx] = {
+              index: idx,
+              title: ref.title,
+              sourceUrl: ref.url,
+              paragraphs: isComic ? [] : [`[本章抓取失败: ${msg}]`, `原文链接: ${ref.url}`],
+              ...(isComic ? { images: [] } : {}),
+              wordCount: 0,
+              pagesFetched: 1,
+            };
+          }
+
+          const elapsedSec = Math.max(0.5, (Date.now() - startedAt) / 1000);
+          onProgress?.({
+            phase: 'chapters',
+            done,
+            total: targets.length,
+            failed,
+            currentTitle: ref.title,
+            speedCharsPerSec: Math.round((isComic ? totalImages : totalChars) / elapsedSec),
+          });
+
+          if (resolveDelayMs() > 0 && nextIdx < targets.length && !signal?.aborted) {
+            await sleepDynamic();
+          }
+          ensureWorkers();
+        }
+      } finally {
+        activeWorkers--;
+        ensureWorkers();
+        checkFinish();
+      }
+    })();
+  };
+
+  // 每 250ms 巡检一次动态并发数，保证用户调高线程数时能立刻生效
+  const scaleTimer = setInterval(ensureWorkers, 250);
+  try {
+    ensureWorkers();
+    await allDonePromise;
+  } finally {
+    clearInterval(scaleTimer);
+  }
 
   if (signal?.aborted) {
     onProgress?.({

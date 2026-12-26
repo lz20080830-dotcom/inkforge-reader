@@ -1108,6 +1108,125 @@ async function verifyPipeline() {
     const outV112 = execV110(process.execPath, [tsxBinV110, '-e', v112Code], { cwd: ROOT, encoding: 'utf-8' });
     assert.ok(outV112.includes('V112_FOLDERS_OK'), `v1.1.2 书架文件夹校验失败: ${outV112}`);
     console.log('[通过] v1.1.2 书架文件夹与批量整理(新建/去重/合并/折叠与搜索视图/置顶/重命名/解散放回)校验成功！');
+
+    // 11. 校验 v1.1.3 参数记忆/还原、自动连续搜书（超越 24 源）、动态线程与延时、多书排队与调序
+    const v113Code = `
+      import assert from 'node:assert/strict';
+
+      // 注入内存 localStorage 模拟刷新重启
+      const mem = new Map();
+      globalThis.localStorage = {
+        getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+        setItem: (k, v) => mem.set(k, String(v)),
+        removeItem: (k) => mem.delete(k),
+      };
+
+      const {
+        DEFAULT_SCRAPE_SETTINGS,
+        getScrapeSettings,
+        reloadScrapeSettingsFromStorage,
+        resetScrapeSettings,
+        sanitizeScrapeSettings,
+        updateScrapeSettings,
+      } = await import('./src/lib/scrapeSettings.ts');
+      const { searchBooksAcrossSources } = await import('./src/lib/search.ts');
+      const {
+        cancelQueueTask,
+        clearFinishedQueueTasks,
+        enqueueBookTask,
+        getQueueTasks,
+        moveQueueTask,
+      } = await import('./src/lib/downloadQueue.ts');
+
+      // 11.1 默认值、钳制、记忆与还原
+      assert.equal(DEFAULT_SCRAPE_SETTINGS.concurrency, 3);
+      assert.equal(DEFAULT_SCRAPE_SETTINGS.delayMs, 150);
+      assert.equal(DEFAULT_SCRAPE_SETTINGS.maxConcurrentBooks, 2);
+      assert.equal(DEFAULT_SCRAPE_SETTINGS.searchConcurrency, 8);
+      assert.equal(DEFAULT_SCRAPE_SETTINGS.searchAutoContinue, true);
+
+      const clamped = sanitizeScrapeSettings({ concurrency: 99, delayMs: -20, maxConcurrentBooks: 10, searchConcurrency: 50 });
+      assert.equal(clamped.concurrency, 12);
+      assert.equal(clamped.delayMs, 0);
+      assert.equal(clamped.maxConcurrentBooks, 3);
+      assert.equal(clamped.searchConcurrency, 16);
+
+      updateScrapeSettings({ concurrency: 6, delayMs: 50, maxConcurrentBooks: 1, searchConcurrency: 12, searchAutoContinue: false });
+      const reloaded = reloadScrapeSettingsFromStorage();
+      assert.equal(reloaded.concurrency, 6, '并发线程应持久化记忆');
+      assert.equal(reloaded.delayMs, 50, '请求间隔应持久化记忆');
+      assert.equal(reloaded.maxConcurrentBooks, 1, '并行书数应持久化记忆');
+      assert.equal(reloaded.searchConcurrency, 12, '搜书线程应持久化记忆');
+      assert.equal(reloaded.searchAutoContinue, false, '自动连续开关应持久化记忆');
+
+      const reset = resetScrapeSettings();
+      assert.deepEqual(reset, DEFAULT_SCRAPE_SETTINGS, '还原初始设置应完全恢复默认值');
+
+      // 11.2 验证 searchBooksAcrossSources 自动连续遍历 30 个 mock 源（不截断为 24）
+      const mockSources = Array.from({ length: 30 }, (_, i) => ({
+        ruleId: 'mock-' + i,
+        ruleName: 'Mock源' + i,
+        kind: 'novel',
+        baseUrl: 'http://127.0.0.1:1',
+        searchUrl: 'http://127.0.0.1:1/s?q={{key}}',
+        bookList: 'div.item',
+        name: 'a',
+        bookUrl: 'a@href',
+      }));
+      let dynamicConcSeen = 0;
+      const searchRes = await searchBooksAcrossSources('测试', {
+        batchSize: Infinity,
+        sourcesOverride: mockSources,
+        timeoutMs: 300,
+        getConcurrency: () => {
+          dynamicConcSeen++;
+          return 10;
+        },
+        getDelayMs: () => 0,
+      });
+      assert.equal(searchRes.searchedCount, 30, 'batchSize: Infinity 应自动连续搜索全部 30 个源，不截断 24');
+      assert.equal(searchRes.hasMore, false, '搜完全部 30 源后 hasMore 应为 false');
+      assert.ok(dynamicConcSeen > 0, '搜书调度器应调用动态 getConcurrency');
+
+      // 11.3 验证多书排队 FIFO、调整顺序与动态调高 maxConcurrentBooks 唤醒排队任务
+      updateScrapeSettings({ maxConcurrentBooks: 1, concurrency: 2, delayMs: 200 });
+      const mkCat = (id, title) => ({
+        url: 'http://127.0.0.1:1/' + id,
+        title,
+        author: '测试作者',
+        description: '',
+        kind: 'novel',
+        chapters: [{ index: 0, title: '第1章', url: 'http://127.0.0.1:1/' + id + '/1.html' }],
+        ruleId: 'default-generic',
+        ruleName: '通用',
+        detectedEncoding: 'utf-8',
+      });
+      const t1 = enqueueBookTask({ catalog: mkCat('1', '甲书'), startChap: 1, endChap: 1 });
+      const t2 = enqueueBookTask({ catalog: mkCat('2', '乙书'), startChap: 1, endChap: 1 });
+      const t3 = enqueueBookTask({ catalog: mkCat('3', '丙书'), startChap: 1, endChap: 1 });
+      const qBefore = getQueueTasks().filter((t) => t.status === 'queued').map((t) => t.title);
+      assert.deepEqual(qBefore, ['乙书', '丙书'], 'maxConcurrentBooks=1 时甲书运行，乙书/丙书按 FIFO 排队');
+
+      moveQueueTask(t3.id, 'top');
+      const qAfterTop = getQueueTasks().filter((t) => t.status === 'queued').map((t) => t.title);
+      assert.deepEqual(qAfterTop, ['丙书', '乙书'], '置顶后丙书应排到乙书之前');
+
+      // 动态调高并行书数到 2，应立即唤醒丙书离开 queued
+      updateScrapeSettings({ maxConcurrentBooks: 2 });
+      const t3After = getQueueTasks().find((t) => t.id === t3.id);
+      assert.notEqual(t3After?.status, 'queued', '调高 maxConcurrentBooks 后排队首书应被立即唤醒');
+
+      cancelQueueTask(t1.id);
+      cancelQueueTask(t2.id);
+      cancelQueueTask(t3.id);
+      clearFinishedQueueTasks();
+      resetScrapeSettings();
+
+      console.log('V113_BG_QUEUE_OK');
+    `;
+    const outV113 = execV110(process.execPath, [tsxBinV110, '--input-type=module', '-e', v113Code], { cwd: ROOT, encoding: 'utf-8' });
+    assert.ok(outV113.includes('V113_BG_QUEUE_OK'), `v1.1.3 后台搜书/排队/记忆设置校验失败: ${outV113}`);
+    console.log('[通过] v1.1.3 后台连续搜书(超24源)/动态线程延时/多书排队与调序/参数记忆与还原校验成功！');
   } finally {
     server.close();
   }

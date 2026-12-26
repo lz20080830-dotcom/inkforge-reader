@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Compass,
   Info,
+  Loader2,
   Search,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -23,7 +24,12 @@ import {
 } from './lib/storage';
 import { initRulesStore } from './lib/rules';
 import { initCustomFonts } from './lib/fonts';
-import { getActiveQueueCount, registerQueueBookHandler, subscribeQueue } from './lib/downloadQueue';
+import {
+  getQueueSummary,
+  registerQueueBookHandler,
+  subscribeQueue,
+} from './lib/downloadQueue';
+import { getSearchState, subscribeSearch } from './lib/searchStore';
 import { isTauriEnvironment } from './lib/fetcher';
 import type { BookRecord, ReaderSettings, SearchBookSourceHit } from './types';
 
@@ -46,7 +52,8 @@ export default function App() {
   const [activeBook, setActiveBook] = useState<BookRecord | null>(null);
   const [settings, setSettings] = useState<ReaderSettings>(() => loadReaderSettings());
   const [toast, setToast] = useState<ToastState | null>(null);
-  const [queueActiveCount, setQueueActiveCount] = useState(0);
+  const [queueSummary, setQueueSummary] = useState(() => getQueueSummary());
+  const [searchSnapshot, setSearchSnapshot] = useState(() => getSearchState());
   const [pendingScrape, setPendingScrape] = useState<PendingScrapeRequest | null>(null);
   const [pendingSearch, setPendingSearch] = useState<PendingSearchRequest | null>(null);
   const [rulesSubTab, setRulesSubTab] = useState<'sources' | 'purify'>('sources');
@@ -76,9 +83,16 @@ export default function App() {
         tone: 'success',
       });
     });
-    return subscribeQueue(() => {
-      setQueueActiveCount(getActiveQueueCount());
+    const unsubQueue = subscribeQueue(() => {
+      setQueueSummary(getQueueSummary());
     });
+    const unsubSearch = subscribeSearch((snap) => {
+      setSearchSnapshot(snap);
+    });
+    return () => {
+      unsubQueue();
+      unsubSearch();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -193,10 +207,11 @@ export default function App() {
     setTab('scraper');
   };
 
-  const navItems: Array<{ id: TabId; label: string; icon: typeof BookMarked; badge?: number }> = [
+  const isSearchActive = searchSnapshot.status === 'running' || searchSnapshot.status === 'paused';
+  const navItems: Array<{ id: TabId; label: string; icon: typeof BookMarked; badge?: number; pulse?: boolean }> = [
     { id: 'shelf', label: '书架', icon: BookMarked, badge: books.length > 0 ? books.length : undefined },
-    { id: 'search', label: '搜书', icon: Search },
-    { id: 'scraper', label: '抓书工坊', icon: Compass, badge: queueActiveCount > 0 ? queueActiveCount : undefined },
+    { id: 'search', label: '搜书', icon: Search, badge: isSearchActive ? searchSnapshot.books.length || undefined : undefined, pulse: searchSnapshot.status === 'running' },
+    { id: 'scraper', label: '抓书工坊', icon: Compass, badge: queueSummary.active > 0 ? queueSummary.active : undefined, pulse: queueSummary.running > 0 },
     { id: 'rules', label: '规则管理', icon: SlidersHorizontal },
   ];
 
@@ -266,7 +281,7 @@ export default function App() {
               <span className={`h-2 w-2 rounded-full ${isTauri ? 'bg-jade' : 'bg-amber-500'}`} />
               <span>{isTauri ? 'Tauri 原生抓取引擎' : 'Web 本地代理模式'}</span>
             </div>
-            <div className="mt-1 text-ink-400">v1.1.2 · foliate-js EPUB 3</div>
+            <div className="mt-1 text-ink-400">v1.1.3 · foliate-js EPUB 3</div>
           </div>
         </div>
       </aside>
@@ -288,7 +303,7 @@ export default function App() {
           title={isTauri ? 'Tauri 原生模式' : 'Web 代理模式'}
         >
           <span className={`h-1.5 w-1.5 rounded-full ${isTauri ? 'bg-jade' : 'bg-amber-500'}`} />
-          <span>v1.1.2 · {isTauri ? '原生内核' : '代理模式'}</span>
+          <span>v1.1.3 · {isTauri ? '原生内核' : '代理模式'}</span>
         </span>
       </header>
 
@@ -356,15 +371,59 @@ export default function App() {
               )}
               <Icon className={`h-[19px] w-[19px] ${active ? 'text-seal' : ''}`} />
               <span>{item.label}</span>
-              {item.id === 'scraper' && item.badge !== undefined && (
+              {(item.id === 'scraper' || item.id === 'search') && (item.badge !== undefined || item.pulse) && (
                 <span className="absolute right-1/4 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-seal px-1 font-mono text-[9px] font-bold text-white">
-                  {item.badge}
+                  {item.badge !== undefined ? item.badge : '•'}
                 </span>
               )}
             </button>
           );
         })}
       </nav>
+
+      {/* 后台搜书/下载浮窗状态条（在非对应页面且无打开书籍时展示，点击直接跳转） */}
+      {!activeBook &&
+        ((isSearchActive && tab !== 'search') || (queueSummary.active > 0 && tab !== 'scraper')) && (
+          <div className="fixed bottom-[70px] right-3 z-30 flex flex-col items-end gap-1.5 md:bottom-4 md:right-5">
+            {isSearchActive && tab !== 'search' && (
+              <button
+                type="button"
+                onClick={() => setTab('search')}
+                className="flex items-center gap-2 rounded-full border border-seal/30 bg-[#fffefa]/95 px-3.5 py-1.5 text-[11px] font-medium text-brand shadow-float backdrop-blur-md transition hover:border-seal"
+              >
+                {searchSnapshot.status === 'running' && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-seal" />
+                )}
+                <span>
+                  {searchSnapshot.status === 'paused' ? '搜书已暂停' : '后台搜书中'}{' '}
+                  <strong className="font-mono text-seal">
+                    {searchSnapshot.done}/{searchSnapshot.total}
+                  </strong>
+                  {searchSnapshot.books.length > 0 ? ` · ${searchSnapshot.books.length}本` : ''}
+                </span>
+              </button>
+            )}
+            {queueSummary.active > 0 && tab !== 'scraper' && (
+              <button
+                type="button"
+                onClick={() => setTab('scraper')}
+                className="flex items-center gap-2 rounded-full border border-brand/30 bg-[#fffefa]/95 px-3.5 py-1.5 text-[11px] font-medium text-brand shadow-float backdrop-blur-md transition hover:border-brand"
+              >
+                {queueSummary.running > 0 && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-seal" />
+                )}
+                <span>
+                  后台下载{' '}
+                  <strong className="font-mono text-seal">
+                    {queueSummary.running}/{queueSummary.active}
+                  </strong>{' '}
+                  本
+                  {queueSummary.avgPct > 0 ? ` · ${queueSummary.avgPct}%` : ''}
+                </span>
+              </button>
+            )}
+          </div>
+        )}
 
       {/* 阅读器全屏覆盖层（漫画自动进入专用 ComicReaderView） */}
       {activeBook && activeBook.kind === 'comic' && (

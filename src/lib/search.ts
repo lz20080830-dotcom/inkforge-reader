@@ -509,10 +509,22 @@ export async function searchBooksAcrossSources(
     offset?: number;
     batchSize?: number;
     concurrency?: number;
+    delayMs?: number;
+    getConcurrency?: () => number;
+    getDelayMs?: () => number;
     timeoutMs?: number;
     initialHits?: SearchBookSourceHit[];
     signal?: AbortSignal;
-    onUpdate?: (books: AggregatedSearchBook[], allHits: SearchBookSourceHit[], done: number, total: number, hitSources: number) => void;
+    isPaused?: () => boolean;
+    sourcesOverride?: SearchableSource[];
+    onUpdate?: (
+      books: AggregatedSearchBook[],
+      allHits: SearchBookSourceHit[],
+      done: number,
+      total: number,
+      hitSources: number,
+      hitsChanged: boolean
+    ) => void;
   } = {}
 ): Promise<{
   books: AggregatedSearchBook[];
@@ -525,70 +537,149 @@ export async function searchBooksAcrossSources(
   const {
     filter = 'all',
     offset = 0,
-    batchSize = 24,
-    concurrency = 6,
+    batchSize,
+    concurrency = 8,
+    delayMs = 0,
+    getConcurrency,
+    getDelayMs,
     timeoutMs = 8000,
     initialHits = [],
     signal,
+    isPaused,
+    sourcesOverride,
     onUpdate,
   } = options;
 
   const trimmedKw = keyword.trim();
-  const sources = getSearchableSources(filter);
-  const batch = sources.slice(offset, offset + batchSize);
+  const sources = sourcesOverride ?? getSearchableSources(filter);
+  const fullRemaining = batchSize === undefined || !Number.isFinite(batchSize) || batchSize <= 0;
+  const batch = fullRemaining
+    ? sources.slice(offset)
+    : sources.slice(offset, offset + batchSize);
   const allHits: SearchBookSourceHit[] = [...initialHits];
+  let cachedBooks: AggregatedSearchBook[] = aggregateSearchHits(allHits, trimmedKw);
   let done = 0;
   let cursor = 0;
   const hitSourceIds = new Set<string>(initialHits.map((h) => h.ruleId));
 
-  const worker = async () => {
-    while (true) {
-      if (signal?.aborted) return;
-      const idx = cursor++;
-      if (idx >= batch.length) return;
-      const source = batch[idx];
+  const resolveDesiredWorkers = () => {
+    const raw = getConcurrency ? getConcurrency() : concurrency;
+    const num = Number.isFinite(raw) ? Math.round(raw) : concurrency;
+    return Math.max(1, Math.min(16, num, batch.length));
+  };
+  const resolveDelayMs = () => {
+    const raw = getDelayMs ? getDelayMs() : delayMs;
+    const num = Number.isFinite(raw) ? Math.round(raw) : delayMs;
+    return Math.max(0, Math.min(2000, num));
+  };
 
-      try {
-        const req = buildLegadoSearchRequest(source.baseUrl, source.searchUrl, trimmedKw, 1);
-        const resp = await fetchHtml(req.url, {
-          encoding: req.encoding,
-          referer: req.referer,
-          method: req.method,
-          body: req.body,
-          contentType: req.contentType,
-          retries: 0,
-          timeoutMs,
-          signal,
-        });
-        const parsed = parseLegadoSearchHtml(resp.html, resp.finalUrl || source.baseUrl, source);
-        if (parsed.length > 0) {
-          allHits.push(...parsed);
-          hitSourceIds.add(source.ruleId);
-        }
-      } catch {
-        // 单个书源失败静默跳过，避免中断并发聚合
-      } finally {
-        done++;
-        onUpdate?.(
-          aggregateSearchHits(allHits, trimmedKw),
-          allHits,
-          done,
-          batch.length,
-          hitSourceIds.size
-        );
-      }
+  const waitWhilePaused = async () => {
+    while (isPaused?.() && !signal?.aborted) {
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  };
+
+  const sleepDynamic = async () => {
+    const started = Date.now();
+    while (!signal?.aborted && !isPaused?.()) {
+      const target = resolveDelayMs();
+      const remain = target - (Date.now() - started);
+      if (remain <= 0) return;
+      await new Promise((r) => setTimeout(r, Math.min(80, remain)));
     }
   };
 
   if (batch.length > 0 && trimmedKw) {
-    await Promise.all(
-      Array.from({ length: Math.min(concurrency, batch.length) }, () => worker())
-    );
+    let activeWorkers = 0;
+    let resolveDone: (() => void) | null = null;
+    const donePromise = new Promise<void>((resolve) => {
+      resolveDone = resolve;
+    });
+
+    const checkFinish = () => {
+      if (activeWorkers === 0 && (signal?.aborted || cursor >= batch.length)) {
+        resolveDone?.();
+      }
+    };
+
+    const ensureWorkers = () => {
+      if (signal?.aborted || cursor >= batch.length) {
+        checkFinish();
+        return;
+      }
+      const desired = resolveDesiredWorkers();
+      while (activeWorkers < desired && cursor < batch.length && !signal?.aborted) {
+        spawnWorker();
+      }
+    };
+
+    const spawnWorker = () => {
+      activeWorkers++;
+      void (async () => {
+        try {
+          while (true) {
+            if (signal?.aborted) return;
+            if (activeWorkers > resolveDesiredWorkers()) return;
+            await waitWhilePaused();
+            if (signal?.aborted) return;
+            if (activeWorkers > resolveDesiredWorkers()) return;
+
+            const idx = cursor++;
+            if (idx >= batch.length) return;
+            const source = batch[idx];
+            let hitsChanged = false;
+
+            try {
+              const req = buildLegadoSearchRequest(source.baseUrl, source.searchUrl, trimmedKw, 1);
+              const resp = await fetchHtml(req.url, {
+                encoding: req.encoding,
+                referer: req.referer,
+                method: req.method,
+                body: req.body,
+                contentType: req.contentType,
+                retries: 0,
+                timeoutMs,
+                signal,
+              });
+              const parsed = parseLegadoSearchHtml(resp.html, resp.finalUrl || source.baseUrl, source);
+              if (parsed.length > 0) {
+                allHits.push(...parsed);
+                hitSourceIds.add(source.ruleId);
+                cachedBooks = aggregateSearchHits(allHits, trimmedKw);
+                hitsChanged = true;
+              }
+            } catch {
+              // 单个书源失败静默跳过，避免中断并发聚合
+            } finally {
+              done++;
+              onUpdate?.(cachedBooks, allHits, done, batch.length, hitSourceIds.size, hitsChanged);
+            }
+
+            if (resolveDelayMs() > 0 && cursor < batch.length && !signal?.aborted) {
+              await sleepDynamic();
+            }
+            ensureWorkers();
+          }
+        } finally {
+          activeWorkers--;
+          ensureWorkers();
+          checkFinish();
+        }
+      })();
+    };
+
+    const scaleTimer = setInterval(ensureWorkers, 250);
+    try {
+      ensureWorkers();
+      await donePromise;
+    } finally {
+      clearInterval(scaleTimer);
+    }
   }
 
-  const nextOffset = offset + batch.length;
+  const nextOffset = offset + done;
   return {
-    books: aggregateSearchHits(allHits, trimmedKw),
+    books: cachedBooks,
     hits: allHits,
     searchedCount: done,
     totalAvailable: sources.length,
