@@ -1,0 +1,140 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@font-face {
+  font-family: "ChillLongCangKaiShu";
+  src: url("/fonts/ChillLongCangKaiShu.otf") format("opentype");
+  font-display: swap;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background:
+      radial-gradient(1200px 600px at 85% -10%, rgba(255, 252, 245, 0.9), transparent 60%),
+      radial-gradient(900px 500px at 10% 100%, rgba(235, 226, 209, 0.45), transparent 65%),
+      #faf7f1;
+    color: #1c1f26;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.scrollbar-thin::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: rgba(34, 48, 71, 0.18);
+  border-radius: 999px;
+}
+
+.scrollbar-thin::-webkit-scrollbar-thumb:hover {
+  background: rgba(34, 48, 71, 0.34);
+}
+
+/* 精致自定义滑块 */
+.ink-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--slider-track, rgba(34, 48, 71, 0.15));
+  outline: none;
+  cursor: pointer;
+}
+
+.ink-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  background: var(--slider-thumb, #c24531);
+  border: 2px solid #fffefa;
+  box-shadow: 0 2px 6px rgba(24, 32, 46, 0.28);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ink-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.16);
+  box-shadow: 0 3px 10px rgba(24, 32, 46, 0.36);
+}
+
+.ink-slider::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  background: var(--slider-thumb, #c24531);
+  border: 2px solid #fffefa;
+  box-shadow: 0 2px 6px rgba(24, 32, 46, 0.28);
+  transition: transform 0.15s ease;
+}
+
+/* 轻量丝滑入场动画（纯透明度过渡，避免残留 transform 破坏子级 fixed 定位） */
+@keyframes inkFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes inkSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes inkSlideLeft {
+  from {
+    opacity: 0;
+    transform: translateX(22px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-fade-in {
+  animation: inkFadeIn 0.18s ease-out;
+}
+
+.animate-slide-up {
+  animation: inkSlideUp 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-slide-left {
+  animation: inkSlideLeft 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* foliate-view 容器填充 */
+foliate-view {
+  display: block;
+  width: 100%;
+  height: 100%;
+}

@@ -1,0 +1,24 @@
+[package]
+name = "inkforge-reader"
+version = "1.1.2"
+description = "墨铸阅读 InkForge Reader - Cross-platform Web Novel Exporter & Ebook Reader"
+authors = ["InkForge"]
+edition = "2021"
+
+[lib]
+name = "inkforge_reader_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "brotli"] }
+encoding_rs = "0.8"
+base64 = "0.22"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-dialog = "2"

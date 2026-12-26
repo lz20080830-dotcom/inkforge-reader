@@ -1,0 +1,2190 @@
+[
+  {
+    "id": "comic-wubfqe",
+    "name": "酷爱漫画",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 75,
+    "hostPatterns": [
+      "kuimh\\.com"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "h1",
+        "meta[property='og:novel:book_name']",
+        "meta[property='og:title']"
+      ],
+      "authorSelectors": [
+        ".info p",
+        "meta[property='og:novel:author']",
+        ".author"
+      ],
+      "descriptionSelectors": [
+        ".content",
+        "meta[property='og:description']",
+        ".intro",
+        ".desc",
+        ".summary"
+      ],
+      "coverSelectors": [
+        ".banner_detail_bg",
+        "meta[property='og:image']",
+        ".cover img",
+        ".detail img"
+      ],
+      "chapterLinkSelectors": [
+        "#detail-list-select li a",
+        ".chapter-list a",
+        ".list_block li a",
+        "#list dd a"
+      ],
+      "skipLatestSectionBeforeSecondDt": false,
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a",
+        "a"
+      ],
+      "nextPageTextPattern": "(^\\s*(下一页|下页|next|›|»)\\s*$|查看更多章节)"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".chapter-title",
+        ".title"
+      ],
+      "contentSelectors": [
+        ".comicpage",
+        "#cp_img",
+        ".comic-contain",
+        ".reading-content",
+        "#comic_pic",
+        "article",
+        "main"
+      ],
+      "imageSelectors": [
+        ".comicpage img",
+        ".comicpage",
+        "#cp_img img",
+        ".comic-contain img",
+        ".reading-content img",
+        "#comic_pic img",
+        ".comic_chapter_content img",
+        ".chapter-content img",
+        ".mh_comicpic img",
+        ".comic-img img",
+        "article img",
+        "main img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "data-img",
+        "original",
+        "file",
+        "src"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        "ins",
+        ".ads",
+        ".ad",
+        ".ad-box",
+        "header",
+        "footer",
+        "nav",
+        ".logo",
+        ".qrcode",
+        ".share",
+        ".comment",
+        ".comments"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".nextpage",
+        ".page a",
+        "a"
+      ],
+      "nextPageTextPattern": "(下一页|下页|next\\s*page)",
+      "noiseLinePatterns": []
+    }
+  },
+  {
+    "id": "comic-1ownjfo",
+    "name": "日漫之家",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 75,
+    "hostPatterns": [
+      "rimanzhijia\\.com"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        ".data h1",
+        "meta[property='og:novel:book_name']",
+        "meta[property='og:title']",
+        "h1"
+      ],
+      "authorSelectors": [
+        ".dir",
+        "meta[property='og:novel:author']",
+        ".author",
+        ".info p"
+      ],
+      "descriptionSelectors": [
+        ".tbox_js",
+        "meta[property='og:description']",
+        ".intro",
+        ".desc",
+        ".summary"
+      ],
+      "coverSelectors": [
+        "img",
+        "meta[property='og:image']",
+        ".cover img",
+        ".detail img"
+      ],
+      "chapterLinkSelectors": [
+        ".list_block.show li a",
+        ".list_block.show li",
+        ".chapter-list a",
+        "#detail-list-select li a",
+        ".list_block li a",
+        "#list dd a"
+      ],
+      "skipLatestSectionBeforeSecondDt": false,
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a",
+        "a"
+      ],
+      "nextPageTextPattern": "(^\\s*(下一页|下页|next|›|»)\\s*$|查看更多章节)"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".chapter-title",
+        ".title"
+      ],
+      "contentSelectors": [
+        "#comic_pic",
+        ".comicpage",
+        "#cp_img",
+        ".comic-contain",
+        ".reading-content",
+        "article",
+        "main"
+      ],
+      "imageSelectors": [
+        "#comic_pic img",
+        "#comic_pic",
+        ".comicpage img",
+        "#cp_img img",
+        ".comic-contain img",
+        ".reading-content img",
+        ".comic_chapter_content img",
+        ".chapter-content img",
+        ".mh_comicpic img",
+        ".comic-img img",
+        "article img",
+        "main img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "data-img",
+        "original",
+        "file",
+        "src"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        "ins",
+        ".ads",
+        ".ad",
+        ".ad-box",
+        "header",
+        "footer",
+        "nav",
+        ".logo",
+        ".qrcode",
+        ".share",
+        ".comment",
+        ".comments"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".nextpage",
+        ".page a",
+        "a"
+      ],
+      "nextPageTextPattern": "(下一页|下页|next\\s*page)",
+      "noiseLinePatterns": []
+    }
+  },
+  {
+    "id": "comic-11uriss",
+    "name": "梅花漫画（英文）",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 75,
+    "hostPatterns": [
+      "manhuaus\\.com"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        ".post-title h1",
+        "meta[property='og:novel:book_name']",
+        "meta[property='og:title']",
+        "h1"
+      ],
+      "authorSelectors": [
+        "meta[property='og:novel:author']",
+        ".author",
+        ".info p"
+      ],
+      "descriptionSelectors": [
+        ".summary__content.show-more",
+        "meta[property='og:description']",
+        ".intro",
+        ".desc",
+        ".summary"
+      ],
+      "coverSelectors": [
+        "meta[property='og:image']",
+        ".cover img",
+        ".detail img"
+      ],
+      "chapterLinkSelectors": [
+        ".wp-manga-chapter a",
+        ".wp-manga-chapter",
+        ".chapter-list a",
+        "#detail-list-select li a",
+        ".list_block li a",
+        "#list dd a"
+      ],
+      "skipLatestSectionBeforeSecondDt": false,
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a",
+        "a"
+      ],
+      "nextPageTextPattern": "(^\\s*(下一页|下页|next|›|»)\\s*$|查看更多章节)"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".chapter-title",
+        ".title"
+      ],
+      "contentSelectors": [
+        ".reading-content .page-break.no-gaps img",
+        ".comicpage",
+        "#cp_img",
+        ".comic-contain",
+        ".reading-content",
+        "#comic_pic",
+        "article",
+        "main"
+      ],
+      "imageSelectors": [
+        ".reading-content .page-break.no-gaps img",
+        ".comicpage img",
+        "#cp_img img",
+        ".comic-contain img",
+        ".reading-content img",
+        "#comic_pic img",
+        ".comic_chapter_content img",
+        ".chapter-content img",
+        ".mh_comicpic img",
+        ".comic-img img",
+        "article img",
+        "main img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "data-img",
+        "original",
+        "file",
+        "src"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        "ins",
+        ".ads",
+        ".ad",
+        ".ad-box",
+        "header",
+        "footer",
+        "nav",
+        ".logo",
+        ".qrcode",
+        ".share",
+        ".comment",
+        ".comments"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".nextpage",
+        ".page a",
+        "a"
+      ],
+      "nextPageTextPattern": "(下一页|下页|next\\s*page)",
+      "noiseLinePatterns": []
+    }
+  },
+  {
+    "id": "comic-eit52d",
+    "name": "包子漫画（优+）",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 75,
+    "hostPatterns": [
+      "cn\\.bzmanga\\.com"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        ".comics-detail__title",
+        "meta[property='og:novel:book_name']",
+        "meta[property='og:title']",
+        "h1"
+      ],
+      "authorSelectors": [
+        ".comics-detail__author",
+        "meta[property='og:novel:author']",
+        ".author",
+        ".info p"
+      ],
+      "descriptionSelectors": [
+        ".comics-detail__desc",
+        "meta[property='og:description']",
+        ".intro",
+        ".desc",
+        ".summary"
+      ],
+      "coverSelectors": [
+        "amp-img",
+        "meta[property='og:image']",
+        ".cover img",
+        ".detail img"
+      ],
+      "chapterLinkSelectors": [
+        ".pure-g .comics-chapters__item a",
+        ".pure-g .comics-chapters__item",
+        ".chapter-list a",
+        "#detail-list-select li a",
+        ".list_block li a",
+        "#list dd a"
+      ],
+      "skipLatestSectionBeforeSecondDt": false,
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a",
+        "a"
+      ],
+      "nextPageTextPattern": "(^\\s*(下一页|下页|next|›|»)\\s*$|查看更多章节)"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".chapter-title",
+        ".title"
+      ],
+      "contentSelectors": [
+        ".comic-contain img",
+        ".comicpage",
+        "#cp_img",
+        ".comic-contain",
+        ".reading-content",
+        "#comic_pic",
+        "article",
+        "main"
+      ],
+      "imageSelectors": [
+        ".comic-contain img",
+        ".comicpage img",
+        "#cp_img img",
+        ".reading-content img",
+        "#comic_pic img",
+        ".comic_chapter_content img",
+        ".chapter-content img",
+        ".mh_comicpic img",
+        ".comic-img img",
+        "article img",
+        "main img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "data-img",
+        "original",
+        "file",
+        "src"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        "ins",
+        ".ads",
+        ".ad",
+        ".ad-box",
+        "header",
+        "footer",
+        "nav",
+        ".logo",
+        ".qrcode",
+        ".share",
+        ".comment",
+        ".comments"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".nextpage",
+        ".page a",
+        "a"
+      ],
+      "nextPageTextPattern": "(下一页|下页|next\\s*page)",
+      "noiseLinePatterns": []
+    }
+  },
+  {
+    "id": "comic-1w3vk8g",
+    "name": "连连看漫画",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 75,
+    "hostPatterns": [
+      "hmkll\\.com"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        ".detail-main-info-title",
+        "meta[property='og:novel:book_name']",
+        "meta[property='og:title']",
+        "h1"
+      ],
+      "authorSelectors": [
+        ".detail-main-info-author",
+        "meta[property='og:novel:author']",
+        ".author",
+        ".info p"
+      ],
+      "descriptionSelectors": [
+        ".detail-desc",
+        "meta[property='og:description']",
+        ".intro",
+        ".desc",
+        ".summary"
+      ],
+      "coverSelectors": [
+        "meta[property='og:image']",
+        ".cover img",
+        ".detail img"
+      ],
+      "chapterLinkSelectors": [
+        "ul li a",
+        "ul li",
+        ".chapter-list a",
+        "#detail-list-select li a",
+        ".list_block li a",
+        "#list dd a"
+      ],
+      "skipLatestSectionBeforeSecondDt": false,
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a",
+        "a"
+      ],
+      "nextPageTextPattern": "(^\\s*(下一页|下页|next|›|»)\\s*$|查看更多章节)"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".chapter-title",
+        ".title"
+      ],
+      "contentSelectors": [
+        ".view-main-1.readForm img",
+        ".comicpage",
+        "#cp_img",
+        ".comic-contain",
+        ".reading-content",
+        "#comic_pic",
+        "article",
+        "main"
+      ],
+      "imageSelectors": [
+        ".view-main-1.readForm img",
+        ".comicpage img",
+        "#cp_img img",
+        ".comic-contain img",
+        ".reading-content img",
+        "#comic_pic img",
+        ".comic_chapter_content img",
+        ".chapter-content img",
+        ".mh_comicpic img",
+        ".comic-img img",
+        "article img",
+        "main img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "data-img",
+        "original",
+        "file",
+        "src"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        "ins",
+        ".ads",
+        ".ad",
+        ".ad-box",
+        "header",
+        "footer",
+        "nav",
+        ".logo",
+        ".qrcode",
+        ".share",
+        ".comment",
+        ".comments"
+      ],
+      "nextPageSelectors": [
+        ".view-bottom-bar li a",
+        "a.next",
+        ".nextpage",
+        ".page a",
+        "a"
+      ],
+      "nextPageTextPattern": "(下一页|下页|next\\s*page)",
+      "noiseLinePatterns": []
+    }
+  },
+  {
+    "id": "comic-15o0ohm",
+    "name": "漫小肆",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 75,
+    "hostPatterns": [
+      "wxzhm\\.top"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        ".detail-main-info-title",
+        "meta[property='og:novel:book_name']",
+        "meta[property='og:title']",
+        "h1"
+      ],
+      "authorSelectors": [
+        ".detail-main-info-author a",
+        "meta[property='og:novel:author']",
+        ".author",
+        ".info p"
+      ],
+      "descriptionSelectors": [
+        ".detail-desc",
+        "meta[property='og:description']",
+        ".intro",
+        ".desc",
+        ".summary"
+      ],
+      "coverSelectors": [
+        ".detail-main-cover img",
+        "meta[property='og:image']",
+        ".cover img",
+        ".detail img"
+      ],
+      "chapterLinkSelectors": [
+        "#detail-list-select li a",
+        ".chapter-list a",
+        ".list_block li a",
+        "#list dd a"
+      ],
+      "skipLatestSectionBeforeSecondDt": false,
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a",
+        "a"
+      ],
+      "nextPageTextPattern": "(^\\s*(下一页|下页|next|›|»)\\s*$|查看更多章节)"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".chapter-title",
+        ".title"
+      ],
+      "contentSelectors": [
+        "#cp_img",
+        ".comicpage",
+        ".comic-contain",
+        ".reading-content",
+        "#comic_pic",
+        "article",
+        "main"
+      ],
+      "imageSelectors": [
+        "#cp_img img",
+        "#cp_img",
+        ".comicpage img",
+        ".comic-contain img",
+        ".reading-content img",
+        "#comic_pic img",
+        ".comic_chapter_content img",
+        ".chapter-content img",
+        ".mh_comicpic img",
+        ".comic-img img",
+        "article img",
+        "main img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "data-img",
+        "original",
+        "file",
+        "src"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        "ins",
+        ".ads",
+        ".ad",
+        ".ad-box",
+        "header",
+        "footer",
+        "nav",
+        ".logo",
+        ".qrcode",
+        ".share",
+        ".comment",
+        ".comments"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".nextpage",
+        ".page a",
+        "a"
+      ],
+      "nextPageTextPattern": "(下一页|下页|next\\s*page)",
+      "noiseLinePatterns": []
+    }
+  },
+  {
+    "id": "comic-1dothgl",
+    "name": "开心看漫画(自编发现)",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 75,
+    "hostPatterns": [
+      "kxkmh2\\.vip"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "meta[property='og:novel:book_name']",
+        "meta[property='og:title']",
+        "h1"
+      ],
+      "authorSelectors": [
+        "meta[property='og:novel:author']",
+        ".author",
+        ".info p"
+      ],
+      "descriptionSelectors": [
+        ".anime__details__text p",
+        "meta[property='og:description']",
+        ".intro",
+        ".desc",
+        ".summary"
+      ],
+      "coverSelectors": [
+        "meta[property='og:image']",
+        ".cover img",
+        ".detail img"
+      ],
+      "chapterLinkSelectors": [
+        ".anime__details__episodes a",
+        ".chapter-list a",
+        "#detail-list-select li a",
+        ".list_block li a",
+        "#list dd a"
+      ],
+      "skipLatestSectionBeforeSecondDt": false,
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a",
+        "a"
+      ],
+      "nextPageTextPattern": "(^\\s*(下一页|下页|next|›|»)\\s*$|查看更多章节)"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".chapter-title",
+        ".title"
+      ],
+      "contentSelectors": [
+        ".blog__details__content",
+        ".comicpage",
+        "#cp_img",
+        ".comic-contain",
+        ".reading-content",
+        "#comic_pic",
+        "article",
+        "main"
+      ],
+      "imageSelectors": [
+        ".blog__details__content img",
+        ".blog__details__content",
+        ".comicpage img",
+        "#cp_img img",
+        ".comic-contain img",
+        ".reading-content img",
+        "#comic_pic img",
+        ".comic_chapter_content img",
+        ".chapter-content img",
+        ".mh_comicpic img",
+        ".comic-img img",
+        "article img",
+        "main img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "data-img",
+        "original",
+        "file",
+        "src"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        "ins",
+        ".ads",
+        ".ad",
+        ".ad-box",
+        "header",
+        "footer",
+        "nav",
+        ".logo",
+        ".qrcode",
+        ".share",
+        ".comment",
+        ".comments"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".nextpage",
+        ".page a",
+        "a"
+      ],
+      "nextPageTextPattern": "(下一页|下页|next\\s*page)",
+      "noiseLinePatterns": []
+    }
+  },
+  {
+    "id": "comic-16dhm54",
+    "name": "腐漫",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 72,
+    "hostPatterns": [
+      "fumanmanhua\\.com"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        ".comic-info .comic-detail h1"
+      ],
+      "authorSelectors": [
+        ".author",
+        "meta[property='og:novel:author']"
+      ],
+      "descriptionSelectors": [
+        "meta[property='og:description']",
+        ".intro",
+        ".desc"
+      ],
+      "coverSelectors": [
+        "meta[property='og:image']",
+        ".cover img"
+      ],
+      "chapterLinkSelectors": [
+        ".weui-cells a"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".title",
+        ".chapter-title"
+      ],
+      "contentSelectors": [
+        ".center.padding5 img"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        ".ads",
+        ".ad"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next",
+      "noiseLinePatterns": [],
+      "imageSelectors": [
+        ".center.padding5 img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "src"
+      ]
+    }
+  },
+  {
+    "id": "comic-1tup5xu",
+    "name": "乐乐",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 72,
+    "hostPatterns": [
+      "lcmhx\\.asia"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "h1"
+      ],
+      "authorSelectors": [
+        ".author",
+        "meta[property='og:novel:author']"
+      ],
+      "descriptionSelectors": [
+        ".v-card__text"
+      ],
+      "coverSelectors": [
+        ".v-image__image--cover style"
+      ],
+      "chapterLinkSelectors": [
+        ".listmh li a"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".title",
+        ".chapter-title"
+      ],
+      "contentSelectors": [
+        ".general_center"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        ".ads",
+        ".ad"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next",
+      "noiseLinePatterns": [],
+      "imageSelectors": [
+        ".general_center img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "src"
+      ]
+    }
+  },
+  {
+    "id": "comic-190pwyl",
+    "name": "永远漫画（优）",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 72,
+    "hostPatterns": [
+      "yydsmh\\.com"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "h1",
+        "meta[property='og:novel:book_name']",
+        "meta[property='og:title']"
+      ],
+      "authorSelectors": [
+        "#detail > div > div.book-name > h1 > span"
+      ],
+      "descriptionSelectors": [
+        "#js_desc_content"
+      ],
+      "coverSelectors": [
+        "div.book-cover.comic-item > div > img"
+      ],
+      "chapterLinkSelectors": [
+        "#js_chapters > li a",
+        "#js_chapters > li"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".title",
+        ".chapter-title"
+      ],
+      "contentSelectors": [
+        "#imgsec"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        ".ads",
+        ".ad"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next",
+      "noiseLinePatterns": [],
+      "imageSelectors": [
+        "#imgsec img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "src"
+      ]
+    }
+  },
+  {
+    "id": "comic-1r70ea3",
+    "name": "美图网（可搜索）",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 72,
+    "hostPatterns": [
+      "meitulu\\.me"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "h5"
+      ],
+      "authorSelectors": [
+        ".container.pt-3 a"
+      ],
+      "descriptionSelectors": [
+        "h5"
+      ],
+      "coverSelectors": [
+        "meta[property='og:image']",
+        ".cover img"
+      ],
+      "chapterLinkSelectors": [
+        ".pagination.my-pagination a"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".title",
+        ".chapter-title"
+      ],
+      "contentSelectors": [
+        ".mb-4.container-inner-fix-m"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        ".ads",
+        ".ad"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next",
+      "noiseLinePatterns": [],
+      "imageSelectors": [
+        ".mb-4.container-inner-fix-m img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "src"
+      ]
+    }
+  },
+  {
+    "id": "comic-147terg",
+    "name": "🥀HotGirl World",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 72,
+    "hostPatterns": [
+      "hotgirl2024\\.com"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "td"
+      ],
+      "authorSelectors": [
+        "td"
+      ],
+      "descriptionSelectors": [
+        "meta[property='og:description']",
+        ".intro",
+        ".desc"
+      ],
+      "coverSelectors": [
+        ".article__image-list img"
+      ],
+      "chapterLinkSelectors": [
+        "html a",
+        "html"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".title",
+        ".chapter-title"
+      ],
+      "contentSelectors": [
+        ".article__image-list img"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        ".ads",
+        ".ad"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next",
+      "noiseLinePatterns": [],
+      "imageSelectors": [
+        ".article__image-list img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "src"
+      ]
+    }
+  },
+  {
+    "id": "comic-1djzpal",
+    "name": "秀人🌇🔍",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 72,
+    "hostPatterns": [
+      "xiurentur\\.com"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "h1",
+        "meta[property='og:novel:book_name']",
+        "meta[property='og:title']"
+      ],
+      "authorSelectors": [
+        ".author",
+        "meta[property='og:novel:author']"
+      ],
+      "descriptionSelectors": [
+        "meta[property='og:description']",
+        ".intro",
+        ".desc"
+      ],
+      "coverSelectors": [
+        "meta[property='og:image']",
+        ".cover img"
+      ],
+      "chapterLinkSelectors": [
+        "h1 a",
+        "h1"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".title",
+        ".chapter-title"
+      ],
+      "contentSelectors": [
+        ".entry-content.u-text-format.u-clearfix p"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        ".ads",
+        ".ad"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next",
+      "noiseLinePatterns": [],
+      "imageSelectors": [
+        ".entry-content.u-text-format.u-clearfix p img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "src"
+      ]
+    }
+  },
+  {
+    "id": "comic-1s8ctsd",
+    "name": "Căng Cực",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 72,
+    "hostPatterns": [
+      "cangcuc\\.com"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "h1",
+        "meta[property='og:novel:book_name']",
+        "meta[property='og:title']"
+      ],
+      "authorSelectors": [
+        ".author",
+        "meta[property='og:novel:author']"
+      ],
+      "descriptionSelectors": [
+        "meta[property='og:description']",
+        ".intro",
+        ".desc"
+      ],
+      "coverSelectors": [
+        ".post-single-image img"
+      ],
+      "chapterLinkSelectors": [
+        "body a",
+        "body"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".title",
+        ".chapter-title"
+      ],
+      "contentSelectors": [
+        ".post-single-body"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        ".ads",
+        ".ad"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next",
+      "noiseLinePatterns": [],
+      "imageSelectors": [
+        ".post-single-body img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "src"
+      ]
+    }
+  },
+  {
+    "id": "comic-88p6k2",
+    "name": "学姐吧🌇🔍",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 72,
+    "hostPatterns": [
+      "xuejievip\\.com"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "h1",
+        "meta[property='og:novel:book_name']",
+        "meta[property='og:title']"
+      ],
+      "authorSelectors": [
+        ".author",
+        "meta[property='og:novel:author']"
+      ],
+      "descriptionSelectors": [
+        "meta[property='og:description']",
+        ".intro",
+        ".desc"
+      ],
+      "coverSelectors": [
+        "meta[property='og:image']",
+        ".cover img"
+      ],
+      "chapterLinkSelectors": [
+        "h1 a",
+        "h1"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".title",
+        ".chapter-title"
+      ],
+      "contentSelectors": [
+        "p img"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        ".ads",
+        ".ad"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next",
+      "noiseLinePatterns": [],
+      "imageSelectors": [
+        "p img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "src"
+      ]
+    }
+  },
+  {
+    "id": "comic-13fcwoc",
+    "name": "🍂NB韩国漫画",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 72,
+    "hostPatterns": [
+      "nbhanman\\.com"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "h1"
+      ],
+      "authorSelectors": [
+        ".author",
+        "meta[property='og:novel:author']"
+      ],
+      "descriptionSelectors": [
+        ".intro"
+      ],
+      "coverSelectors": [
+        "img"
+      ],
+      "chapterLinkSelectors": [
+        "#chapterlist a"
+      ],
+      "nextPageSelectors": [
+        "option value"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".title",
+        ".chapter-title"
+      ],
+      "contentSelectors": [
+        "#BookText img"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        ".ads",
+        ".ad"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next",
+      "noiseLinePatterns": [],
+      "imageSelectors": [
+        "#BookText img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "src"
+      ]
+    }
+  },
+  {
+    "id": "comic-1unowia",
+    "name": "178漫画网-幕惜",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 72,
+    "hostPatterns": [
+      "patternrecognition\\.cn"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        ".detail-main-info-title"
+      ],
+      "authorSelectors": [
+        ".detail-main-info-author"
+      ],
+      "descriptionSelectors": [
+        ".detail-main-info-description"
+      ],
+      "coverSelectors": [
+        "img"
+      ],
+      "chapterLinkSelectors": [
+        "#detail-list-select li[-1:0] a",
+        "#detail-list-select li[-1:0]"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".title",
+        ".chapter-title"
+      ],
+      "contentSelectors": [
+        "#cp_img img"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        ".ads",
+        ".ad"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next",
+      "noiseLinePatterns": [],
+      "imageSelectors": [
+        "#cp_img img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "src"
+      ]
+    }
+  },
+  {
+    "id": "comic-12prsa0",
+    "name": "Biu话（可搜索）",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 72,
+    "hostPatterns": [
+      "lbxjtjs\\.com"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "h1"
+      ],
+      "authorSelectors": [
+        "li"
+      ],
+      "descriptionSelectors": [
+        "meta[property='og:description']",
+        ".intro",
+        ".desc"
+      ],
+      "coverSelectors": [
+        "meta[property='og:image']",
+        ".cover img"
+      ],
+      "chapterLinkSelectors": [
+        ".article-header h1 a",
+        ".article-header h1"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".title",
+        ".chapter-title"
+      ],
+      "contentSelectors": [
+        ".article-content"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        ".ads",
+        ".ad"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next",
+      "noiseLinePatterns": [],
+      "imageSelectors": [
+        ".article-content img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "src"
+      ]
+    }
+  },
+  {
+    "id": "comic-10senma",
+    "name": "笔趣漫画（优+）",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 72,
+    "hostPatterns": [
+      "biqug\\.org"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "p.j-comic-title"
+      ],
+      "authorSelectors": [
+        ".name a"
+      ],
+      "descriptionSelectors": [
+        "meta[property='og:description']",
+        ".intro",
+        ".desc"
+      ],
+      "coverSelectors": [
+        ".de-info__cover img"
+      ],
+      "chapterLinkSelectors": [
+        "a.j-chapter-link"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".title",
+        ".chapter-title"
+      ],
+      "contentSelectors": [
+        "img.lazy-read"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        ".ads",
+        ".ad"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next",
+      "noiseLinePatterns": [],
+      "imageSelectors": [
+        "img.lazy-read img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "src"
+      ]
+    }
+  },
+  {
+    "id": "comic-983qd5",
+    "name": "霓虹漫画（优）",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 72,
+    "hostPatterns": [
+      "rawkuma\\.com"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "h1",
+        "meta[property='og:novel:book_name']",
+        "meta[property='og:title']"
+      ],
+      "authorSelectors": [
+        ".author",
+        "meta[property='og:novel:author']"
+      ],
+      "descriptionSelectors": [
+        "meta[property='og:description']",
+        ".intro",
+        ".desc"
+      ],
+      "coverSelectors": [
+        "meta[property='og:image']",
+        ".cover img"
+      ],
+      "chapterLinkSelectors": [
+        "-.clstyle li a",
+        "-.clstyle li"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".title",
+        ".chapter-title"
+      ],
+      "contentSelectors": [
+        "#readerarea"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        ".ads",
+        ".ad"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next",
+      "noiseLinePatterns": [],
+      "imageSelectors": [
+        "#readerarea img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "src"
+      ]
+    }
+  },
+  {
+    "id": "comic-kc460d",
+    "name": "滴答漫画（优）",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 72,
+    "hostPatterns": [
+      "ddmanhua\\.com"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "h1"
+      ],
+      "authorSelectors": [
+        ".product-excerpt span"
+      ],
+      "descriptionSelectors": [
+        ".product-excerpt span"
+      ],
+      "coverSelectors": [
+        "img"
+      ],
+      "chapterLinkSelectors": [
+        "#myList li a"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".title",
+        ".chapter-title"
+      ],
+      "contentSelectors": [
+        "#cp_img"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        ".ads",
+        ".ad"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next",
+      "noiseLinePatterns": [],
+      "imageSelectors": [
+        "#cp_img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "src"
+      ]
+    }
+  },
+  {
+    "id": "comic-1sgqxz8",
+    "name": "酷漫漫画",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 72,
+    "hostPatterns": [
+      "kumanapp\\.com"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "h1",
+        "meta[property='og:novel:book_name']",
+        "meta[property='og:title']"
+      ],
+      "authorSelectors": [
+        ".author",
+        "meta[property='og:novel:author']"
+      ],
+      "descriptionSelectors": [
+        ".book-container__detail.h_content"
+      ],
+      "coverSelectors": [
+        "meta[property='og:image']",
+        ".cover img"
+      ],
+      "chapterLinkSelectors": [
+        ".desc_item a"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".title",
+        ".chapter-title"
+      ],
+      "contentSelectors": [
+        ".comic-list"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        ".ads",
+        ".ad"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next",
+      "noiseLinePatterns": [],
+      "imageSelectors": [
+        ".comic-list img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "src"
+      ]
+    }
+  },
+  {
+    "id": "comic-1e17vm8",
+    "name": "点外漫画（英文）",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 72,
+    "hostPatterns": [
+      "manhwatop\\.com"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "h1",
+        "meta[property='og:novel:book_name']",
+        "meta[property='og:title']"
+      ],
+      "authorSelectors": [
+        ".author",
+        "meta[property='og:novel:author']"
+      ],
+      "descriptionSelectors": [
+        ".summary__content p"
+      ],
+      "coverSelectors": [
+        "meta[property='og:image']",
+        ".cover img"
+      ],
+      "chapterLinkSelectors": [
+        "-class.listing-chapters_wrap show-more li a",
+        "-class.listing-chapters_wrap show-more li"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".title",
+        ".chapter-title"
+      ],
+      "contentSelectors": [
+        ".reading-content .page-break img"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        ".ads",
+        ".ad"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next",
+      "noiseLinePatterns": [
+        "\">\\n"
+      ],
+      "imageSelectors": [
+        ".reading-content .page-break img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "src"
+      ]
+    }
+  },
+  {
+    "id": "comic-mzwcjb",
+    "name": "嘤嘤漫画（英文）",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 72,
+    "hostPatterns": [
+      "mangaonlineteam\\.com"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        ".post-title h1"
+      ],
+      "authorSelectors": [
+        ".author",
+        "meta[property='og:novel:author']"
+      ],
+      "descriptionSelectors": [
+        ".summary__content show-more h4"
+      ],
+      "coverSelectors": [
+        "meta[property='og:image']",
+        ".cover img"
+      ],
+      "chapterLinkSelectors": [
+        "-class.main version-chap no-volumn li a",
+        "-class.main version-chap no-volumn li"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".title",
+        ".chapter-title"
+      ],
+      "contentSelectors": [
+        ".page-break img"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        ".ads",
+        ".ad"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next",
+      "noiseLinePatterns": [
+        "\">\\n"
+      ],
+      "imageSelectors": [
+        ".page-break img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "src"
+      ]
+    }
+  },
+  {
+    "id": "comic-pqmwke",
+    "name": "🌵TOPTOON顶通漫画-国际中文精选版🌵",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 72,
+    "hostPatterns": [
+      "18toptoon\\.org"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        ".infoContent .title"
+      ],
+      "authorSelectors": [
+        ".author",
+        "meta[property='og:novel:author']"
+      ],
+      "descriptionSelectors": [
+        ".desc"
+      ],
+      "coverSelectors": [
+        ".swiper-slide img"
+      ],
+      "chapterLinkSelectors": [
+        ".list_area.filtr-container.detail-list-select li a",
+        ".list_area.filtr-container.detail-list-select li"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".title",
+        ".chapter-title"
+      ],
+      "contentSelectors": [
+        "#enc_img img"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        ".ads",
+        ".ad"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next",
+      "noiseLinePatterns": [],
+      "imageSelectors": [
+        "#enc_img img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "src"
+      ]
+    }
+  },
+  {
+    "id": "comic-weeojt",
+    "name": "书迷之家",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 72,
+    "hostPatterns": [
+      "vu8o\\.com"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "get:{n}"
+      ],
+      "authorSelectors": [
+        "get:{a}"
+      ],
+      "descriptionSelectors": [
+        "get:{i}"
+      ],
+      "coverSelectors": [
+        "get:{c}"
+      ],
+      "chapterLinkSelectors": [
+        "#chapterList li a"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next"
+    },
+    "chapter": {
+      "titleSelectors": [
+        "h1",
+        ".title",
+        ".chapter-title"
+      ],
+      "contentSelectors": [
+        "#TextContent"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        ".ads",
+        ".ad"
+      ],
+      "nextPageSelectors": [
+        "a.next",
+        ".pagination a"
+      ],
+      "nextPageTextPattern": "下一页|下页|Next",
+      "noiseLinePatterns": [],
+      "imageSelectors": [
+        "#TextContent img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "src"
+      ]
+    }
+  }
+]

@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#272c38"/>
+      <stop offset="55%" stop-color="#191c24"/>
+      <stop offset="100%" stop-color="#0f1116"/>
+    </linearGradient>
+    <linearGradient id="pageGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fcf9f3"/>
+      <stop offset="100%" stop-color="#ebe1cf"/>
+    </linearGradient>
+    <linearGradient id="sealGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#cf5141"/>
+      <stop offset="100%" stop-color="#9e3225"/>
+    </linearGradient>
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="22" stdDeviation="28" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <!-- 圆角深墨底板 -->
+  <rect x="0" y="0" width="1024" height="1024" rx="224" fill="url(#bgGrad)"/>
+  <rect x="34" y="34" width="956" height="956" rx="194" fill="none" stroke="#c8b798" stroke-opacity="0.22" stroke-width="6"/>
+
+  <!-- 宣纸书页造型 -->
+  <g filter="url(#shadow)">
+    <path d="M236 226 C236 196 260 172 290 172 L734 172 C764 172 788 196 788 226 L788 798 C788 828 764 852 734 852 L290 852 C260 852 236 828 236 798 Z" fill="url(#pageGrad)"/>
+    <!-- 左侧装订线脊 -->
+    <path d="M236 226 C236 196 260 172 290 172 L308 172 L308 852 L290 852 C260 852 236 828 236 798 Z" fill="#dfd2bc"/>
+    <line x1="308" y1="172" x2="308" y2="852" stroke="#c4b396" stroke-width="4"/>
+  </g>
+
+  <!-- 书页排版线条 -->
+  <g stroke="#b8ab95" stroke-opacity="0.55" stroke-linecap="round" stroke-width="14">
+    <line x1="382" y1="590" x2="700" y2="590"/>
+    <line x1="382" y1="646" x2="660" y2="646"/>
+    <line x1="382" y1="702" x2="684" y2="702"/>
+    <line x1="382" y1="758" x2="560" y2="758"/>
+  </g>
+
+  <!-- 朱砂印章主体「墨」 -->
+  <rect x="382" y="254" width="290" height="260" rx="44" fill="url(#sealGrad)"/>
+  <rect x="398" y="270" width="258" height="228" rx="32" fill="none" stroke="#faf7f2" stroke-opacity="0.35" stroke-width="5"/>
+  <text x="527" y="446" text-anchor="middle" fill="#faf7f2" font-size="188" font-family="Noto Serif SC, Songti SC, STSong, SimSun, serif" font-weight="700">墨</text>
+
+  <!-- 右上丝带书签 -->
+  <path d="M686 172 L738 172 L738 308 L712 282 L686 308 Z" fill="#b84233"/>
+</svg>

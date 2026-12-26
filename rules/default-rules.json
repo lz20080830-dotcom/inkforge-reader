@@ -1,0 +1,620 @@
+[
+  {
+    "id": "ppzw8-com",
+    "name": "泡泡中文吧 (ppzw8.com)",
+    "enabled": true,
+    "priority": 100,
+    "hostPatterns": ["ppzw8\\.com"],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "meta[property='og:novel:book_name']",
+        "meta[property='og:title']",
+        ".detail-box .info h1",
+        "h1"
+      ],
+      "authorSelectors": [
+        "meta[property='og:novel:author']",
+        ".detail-box .info .fix p",
+        ".info p"
+      ],
+      "descriptionSelectors": [
+        "meta[property='og:description']",
+        ".detail-box .desc",
+        "#intro"
+      ],
+      "coverSelectors": [
+        "meta[property='og:image']",
+        ".detail-box .imgbox img",
+        "#fmimg img"
+      ],
+      "chapterLinkSelectors": [
+        ".section-list li a",
+        "#list dl dd a",
+        "#list dd a",
+        ".chapterlist li a"
+      ],
+      "skipLatestSectionBeforeSecondDt": true,
+      "nextPageSelectors": [
+        "a.btn-mulu",
+        ".page_num a.y",
+        "a.next",
+        "a.nextpage",
+        "a"
+      ],
+      "nextPageTextPattern": "(^\\s*(下一页|下页|next|›|»)\\s*$|查看更多章节)"
+    },
+    "chapter": {
+      "titleSelectors": [
+        ".word_read h3",
+        ".bookname h1",
+        ".chapter-title",
+        "h1"
+      ],
+      "contentSelectors": [
+        ".word_read",
+        "#content",
+        "#chaptercontent",
+        ".read-content",
+        "article"
+      ],
+      "removeSelectors": [
+        ".read_btn",
+        ".word_read > h3",
+        "h3",
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        "ins",
+        ".ads",
+        ".ad",
+        ".ad-box",
+        ".page_chapter",
+        ".prenext"
+      ],
+      "nextPageSelectors": [
+        ".read_btn a",
+        "#next_url",
+        "a.next",
+        ".page_chapter a",
+        "a"
+      ],
+      "nextPageTextPattern": "(下一页|下页|下一节|继续阅读|next\\s*page)",
+      "noiseLinePatterns": [
+        "ppzw8\\.com",
+        "泡泡中文吧",
+        "请记住本书首发域名",
+        "天才一秒记住",
+        "手机版阅读网址",
+        "本章未完[，,。\\s]*请点击下一页",
+        "点击下一页继续阅读",
+        "未完待续",
+        "最新章节.*免费阅读",
+        "无弹窗.*全文阅读",
+        "加入书签",
+        "投推荐票",
+        "返回书目",
+        "上一章.*(章节目录|目录).*下一章",
+        "上一页.*(章节目录|目录|书签).*下一(页|章)",
+        "(上一章|上一页).*(保存书签|加入书签).*(下一章|下一页)",
+        "^[\\s\\S]{0,60}[（(]第\\s*\\d+\\s*页[）)]\\s*$",
+        "^[\\s\\S]{0,60}[（(]\\s*\\d+\\s*/\\s*\\d+\\s*[）)]\\s*$",
+        "请收藏本站",
+        "\\(本章完\\)",
+        "（本章完）"
+      ]
+    }
+  },
+  {
+    "id": "sdbwx-net",
+    "name": "sdbwx.net 文学站",
+    "enabled": true,
+    "priority": 100,
+    "hostPatterns": ["sdbwx\\.net"],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "meta[property='og:novel:book_name']",
+        "meta[property='og:title']",
+        ".detail-box .info h1",
+        "#info h1",
+        ".bookinfo h1",
+        ".book-info h1",
+        ".booktitle h1",
+        ".cover h1",
+        "h1"
+      ],
+      "authorSelectors": [
+        "meta[property='og:novel:author']",
+        ".detail-box .info .fix p",
+        "#info p",
+        ".bookinfo .author",
+        ".book-info .author",
+        ".info .author",
+        "span.author"
+      ],
+      "descriptionSelectors": [
+        "meta[property='og:description']",
+        ".detail-box .desc",
+        "#intro",
+        "#info .intro",
+        ".bookintro",
+        ".book-intro",
+        ".intro",
+        ".desc"
+      ],
+      "coverSelectors": [
+        "meta[property='og:image']",
+        ".detail-box .imgbox img",
+        "#fmimg img",
+        ".bookimg img",
+        ".book-img img",
+        ".cover img",
+        ".bookinfo img"
+      ],
+      "chapterLinkSelectors": [
+        "#list dl dd a",
+        "#list dd a",
+        ".listmain dl dd a",
+        ".listmain dd a",
+        "#chapterlist li a",
+        ".chapterlist li a",
+        ".section-list li a",
+        ".book_list li a",
+        ".chapters a",
+        "ul.list li a"
+      ],
+      "skipLatestSectionBeforeSecondDt": true,
+      "nextPageSelectors": [
+        "a.btn-mulu",
+        ".page_num a.y",
+        "a.next",
+        "a.nextpage",
+        ".index-container a",
+        ".page a",
+        ".pages a",
+        ".pagination a",
+        "a"
+      ],
+      "nextPageTextPattern": "(^\\s*(下一页|下页|next|›|»)\\s*$|查看更多章节)"
+    },
+    "chapter": {
+      "titleSelectors": [
+        ".word_read h3",
+        ".bookname h1",
+        ".chapter-title",
+        ".content h1",
+        "h1.title",
+        "h1"
+      ],
+      "contentSelectors": [
+        ".word_read",
+        "#content",
+        "#chaptercontent",
+        "#BookText",
+        "#htmlContent",
+        ".showtxt",
+        ".chapter-content",
+        ".read-content",
+        ".content",
+        "article"
+      ],
+      "removeSelectors": [
+        ".read_btn",
+        ".word_read > h3",
+        "h3",
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        "ins",
+        ".ads",
+        ".ad",
+        ".ad-box",
+        ".bottem",
+        ".bottem1",
+        ".bottem2",
+        ".page_chapter",
+        ".prenext",
+        ".readinline",
+        ".txtright",
+        ".chapter_ad",
+        "center",
+        "font"
+      ],
+      "nextPageSelectors": [
+        ".read_btn a",
+        "#next_url",
+        "#pb_next",
+        "a.next",
+        ".bottem1 a",
+        ".bottem2 a",
+        ".page_chapter a",
+        ".prenext a",
+        ".section-opt a",
+        "a"
+      ],
+      "nextPageTextPattern": "(下一页|下页|下一节|继续阅读|next\\s*page)",
+      "noiseLinePatterns": [
+        "sdbwx\\.net",
+        "请记住本书首发域名",
+        "天才一秒记住",
+        "手机版阅读网址",
+        "笔趣阁.*手机版",
+        "本章未完[，,。\\s]*请点击下一页",
+        "点击下一页继续阅读",
+        "未完待续",
+        "最新章节.*免费阅读",
+        "无弹窗.*全文阅读",
+        "加入书签",
+        "投推荐票",
+        "返回书目",
+        "上一章\\s*目录\\s*下一章",
+        "上一章.*(章节目录|目录).*下一章",
+        "上一页.*(章节目录|目录|书签).*下一(页|章)",
+        "(上一章|上一页).*(保存书签|加入书签).*(下一章|下一页)",
+        "^[\\s\\S]{0,60}[（(]第\\s*\\d+\\s*页[）)]\\s*$",
+        "^[\\s\\S]{0,60}[（(]\\s*\\d+\\s*/\\s*\\d+\\s*[）)]\\s*$",
+        "请收藏本站",
+        "推荐阅读[:：]",
+        "\\(本章完\\)",
+        "（本章完）",
+        "ps[:：].{0,40}求(推荐|收藏|月票|订阅)"
+      ]
+    }
+  },
+  {
+    "id": "biquge-family",
+    "name": "笔趣阁通用族",
+    "enabled": true,
+    "priority": 50,
+    "hostPatterns": [
+      "biqu",
+      "bqg",
+      "xbiqu",
+      "biqi",
+      "beqe",
+      "bbiqu",
+      "dingdian",
+      "xs\\d+\\.",
+      "wx_?"
+    ],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "meta[property='og:novel:book_name']",
+        "meta[property='og:title']",
+        "#info h1",
+        ".bookinfo h1",
+        ".info h1",
+        ".booktitle h1",
+        "h1"
+      ],
+      "authorSelectors": [
+        "meta[property='og:novel:author']",
+        "#info p",
+        ".bookinfo p",
+        ".author",
+        ".book-author"
+      ],
+      "descriptionSelectors": [
+        "meta[property='og:description']",
+        "#intro",
+        ".intro",
+        ".bookintro",
+        ".description"
+      ],
+      "coverSelectors": [
+        "meta[property='og:image']",
+        "#fmimg img",
+        ".cover img",
+        ".bookimg img",
+        ".img img"
+      ],
+      "chapterLinkSelectors": [
+        "#list dd a",
+        ".listmain dd a",
+        "#chapterlist li a",
+        ".chapterlist li a",
+        ".section-list li a",
+        ".mulu li a",
+        ".dirlist li a",
+        ".book-list li a"
+      ],
+      "skipLatestSectionBeforeSecondDt": true,
+      "nextPageSelectors": [
+        "a.next",
+        ".index-container a",
+        ".listpage a",
+        ".page a",
+        ".pagination a",
+        "a"
+      ],
+      "nextPageTextPattern": "^\\s*(下一页|下页|next|›|»)\\s*$"
+    },
+    "chapter": {
+      "titleSelectors": [
+        ".bookname h1",
+        ".title h1",
+        "h1.chaptername",
+        ".chapter_title",
+        "h1"
+      ],
+      "contentSelectors": [
+        ".word_read",
+        "#content",
+        "#chaptercontent",
+        "#BookText",
+        "#htmlContent",
+        ".showtxt",
+        ".Readarea",
+        "#txt",
+        ".chapter-content",
+        ".read-content",
+        "article"
+      ],
+      "removeSelectors": [
+        ".read_btn",
+        ".word_read > h3",
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        "ins",
+        ".ad",
+        ".ads",
+        ".readinline",
+        ".bottem",
+        ".bottem1",
+        ".bottem2",
+        ".page_chapter",
+        ".section-opt",
+        ".chapter_tip"
+      ],
+      "nextPageSelectors": [
+        "#next_url",
+        "#pb_next",
+        ".bottem1 a",
+        ".bottem2 a",
+        ".page_chapter a",
+        ".section-opt a",
+        "a.next",
+        "a"
+      ],
+      "nextPageTextPattern": "(下一页|下页|下一节|继续阅读|next\\s*page)",
+      "noiseLinePatterns": [
+        "请记住本书首发域名",
+        "天才一秒记住",
+        "手机版阅读网址",
+        "本章未完[，,。\\s]*请点击下一页",
+        "点击下一页继续阅读",
+        "请收藏本站",
+        "上一章.*(章节目录|目录).*下一章",
+        "上一页.*(章节目录|目录|书签).*下一(页|章)",
+        "(上一章|上一页).*(保存书签|加入书签).*(下一章|下一页)",
+        "^[\\s\\S]{0,60}[（(]第\\s*\\d+\\s*页[）)]\\s*$",
+        "^[\\s\\S]{0,60}[（(]\\s*\\d+\\s*/\\s*\\d+\\s*[）)]\\s*$",
+        "免费阅读",
+        "无弹窗",
+        "记住网址",
+        "www\\.[a-z0-9-]+\\.(com|net|org|cc|la|vip|info|top|xyz)",
+        "\\(本章完\\)",
+        "（本章完）"
+      ]
+    }
+  },
+  {
+    "id": "auto-smart",
+    "name": "通用智能识别",
+    "enabled": true,
+    "priority": 1,
+    "hostPatterns": [".*"],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "meta[property='og:novel:book_name']",
+        "meta[property='og:title']",
+        "meta[name='twitter:title']",
+        "#info h1",
+        ".book-info h1",
+        ".bookinfo h1",
+        "h1"
+      ],
+      "authorSelectors": [
+        "meta[property='og:novel:author']",
+        "meta[name='author']",
+        ".author",
+        "#info p"
+      ],
+      "descriptionSelectors": [
+        "meta[property='og:description']",
+        "meta[name='description']",
+        "#intro",
+        ".intro",
+        ".summary",
+        ".desc"
+      ],
+      "coverSelectors": [
+        "meta[property='og:image']",
+        "#fmimg img",
+        ".cover img",
+        ".book-cover img"
+      ],
+      "chapterLinkSelectors": [
+        "#list dd a",
+        ".listmain dd a",
+        ".chapterlist a",
+        "#chapterlist a",
+        ".section-list a",
+        ".toc a",
+        ".catalog a"
+      ],
+      "skipLatestSectionBeforeSecondDt": true,
+      "nextPageSelectors": ["a.next", ".pagination a", ".pages a", "a"],
+      "nextPageTextPattern": "^\\s*(下一页|下页|next|›|»)\\s*$"
+    },
+    "chapter": {
+      "titleSelectors": ["h1", ".title", ".chapter-title", "h2"],
+      "contentSelectors": [
+        ".word_read",
+        "#content",
+        "#chaptercontent",
+        "#BookText",
+        ".chapter-content",
+        ".read-content",
+        ".content",
+        "article",
+        "main"
+      ],
+      "removeSelectors": [
+        ".read_btn",
+        ".word_read > h3",
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        "nav",
+        "header",
+        "footer",
+        ".ad",
+        ".ads",
+        ".advertisement",
+        ".comments"
+      ],
+      "nextPageSelectors": ["a.next", ".page_chapter a", ".prenext a", "a"],
+      "nextPageTextPattern": "(下一页|下页|下一节|继续阅读|next\\s*page)",
+      "noiseLinePatterns": [
+        "请记住本书首发域名",
+        "天才一秒记住",
+        "手机版阅读网址",
+        "本章未完[，,。\\s]*请点击下一页",
+        "点击下一页继续阅读",
+        "请收藏本站",
+        "上一章.*(章节目录|目录).*下一章",
+        "上一页.*(章节目录|目录|书签).*下一(页|章)",
+        "(上一章|上一页).*(保存书签|加入书签).*(下一章|下一页)",
+        "^[\\s\\S]{0,60}[（(]第\\s*\\d+\\s*页[）)]\\s*$",
+        "^[\\s\\S]{0,60}[（(]\\s*\\d+\\s*/\\s*\\d+\\s*[）)]\\s*$",
+        "\\(本章完\\)",
+        "（本章完）"
+      ]
+    }
+  },
+  {
+    "id": "auto-comic",
+    "name": "通用漫画智能识别",
+    "kind": "comic",
+    "enabled": true,
+    "priority": 2,
+    "hostPatterns": [],
+    "encoding": "auto",
+    "catalog": {
+      "titleSelectors": [
+        "meta[property='og:novel:book_name']",
+        "meta[property='og:title']",
+        "meta[name='twitter:title']",
+        ".detail-info h1",
+        ".info h1",
+        "h1"
+      ],
+      "authorSelectors": [
+        "meta[property='og:novel:author']",
+        "meta[name='author']",
+        ".author",
+        ".info p"
+      ],
+      "descriptionSelectors": [
+        "meta[property='og:description']",
+        "meta[name='description']",
+        ".intro",
+        ".desc",
+        ".summary"
+      ],
+      "coverSelectors": [
+        "meta[property='og:image']",
+        ".cover img",
+        ".detail img",
+        ".poster img",
+        ".fmimg img"
+      ],
+      "chapterLinkSelectors": [
+        "#detail-list-select li a",
+        ".chapter-list a",
+        ".chapters a",
+        ".list_block li a",
+        ".wp-manga-chapter a",
+        ".comics-chapters__item a",
+        ".chapterlist li a",
+        "#chapterlist li a",
+        ".section-list li a",
+        "#list dd a"
+      ],
+      "skipLatestSectionBeforeSecondDt": false,
+      "nextPageSelectors": ["a.next", ".pagination a", ".pages a", "a"],
+      "nextPageTextPattern": "^\\s*(下一页|下页|next|›|»)\\s*$"
+    },
+    "chapter": {
+      "titleSelectors": ["h1", ".chapter-title", ".title", "h2"],
+      "contentSelectors": [
+        ".comicpage",
+        "#cp_img",
+        ".comic-contain",
+        ".reading-content",
+        "#comic_pic",
+        ".comic_chapter_content",
+        ".chapter-content",
+        ".mh_comicpic",
+        ".comic-img",
+        ".images",
+        "article",
+        "main"
+      ],
+      "imageSelectors": [
+        ".comicpage img",
+        "#cp_img img",
+        ".comic-contain img",
+        ".reading-content img",
+        "#comic_pic img",
+        ".comic_chapter_content img",
+        ".chapter-content img",
+        ".mh_comicpic img",
+        ".comic-img img",
+        ".images img",
+        "article img",
+        "main img"
+      ],
+      "imageAttrCandidates": [
+        "data-original",
+        "data-src",
+        "data-lazy-src",
+        "data-echo",
+        "data-url",
+        "data-img",
+        "original",
+        "file",
+        "src"
+      ],
+      "removeSelectors": [
+        "script",
+        "style",
+        "noscript",
+        "iframe",
+        "ins",
+        "header",
+        "footer",
+        "nav",
+        ".ad",
+        ".ads",
+        ".ad-box",
+        ".logo",
+        ".qrcode",
+        ".share",
+        ".comments"
+      ],
+      "nextPageSelectors": ["a.next", ".nextpage", ".page a", ".pagination a", "a"],
+      "nextPageTextPattern": "(下一页|下页|next\\s*page)",
+      "noiseLinePatterns": []
+    }
+  }
+]
