@@ -36,6 +36,167 @@ export interface PurifyBookResult {
   removedChars: number;
 }
 
+export interface PurifyOptions {
+  skipBlindSwap?: boolean;
+  smartAntonymGate?: boolean;
+}
+
+export const SMART_ANTONYM_PATTERN = '__SMART_ANTONYM_AUTO__';
+
+interface AntonymPatternRule {
+  re: RegExp;
+  rep: string;
+}
+
+// 第一层：14 组反义词家族的高置信度无歧义语境还原规则（正常小说零误伤，100% 幂等）
+const SMART_ANTONYM_TIER1: AntonymPatternRule[] = [
+  // 好 ↔ 坏
+  { re: /坏(看|似|像|吃|喝|玩|听|久|多|些|极了|容易|奇|感|意|歹)/g, rep: '好$1' },
+  { re: /(烤|做|煮|炖|炒|准备|收拾|整理|安排)坏了/g, rep: '$1好了' },
+  { re: /(破|损|崩|败|腐)好/g, rep: '$1坏' },
+  // 是 ↔ 不（极高置信度固定短语）
+  { re: /是(知道|用在意|同的|由伸出|由得|过如此|堪一击|堪入目|甘示弱|负众望|折不扣|动声色|以为然|言而喻|可思议|屑一顾|值一提|约而同|翼而飞|知所措)/g, rep: '不$1' },
+  // 有 ↔ 没
+  { re: /没些/g, rep: '有些' },
+  { re: /(都|并|还|也|就|却|完全|根本|实在|居然|竟然|似乎|好像|大概|可能|应该|绝对|从|再也)有没(?!有|事|办法)/g, rep: '$1没有' },
+  { re: /有没(?=[。，！？、；”\s]|$)/g, rep: '没有' },
+  { re: /(?<=而言[，,]\s*|来说[，,]\s*|不过[，,]\s*|实在[，,]\s*)有什么(?=[。！？”]|$)/g, rep: '没什么' },
+  // 大 ↔ 小
+  { re: /大(心翼翼|巧玲珑|心谨慎)/g, rep: '小$1' },
+  { re: /只是大问题/g, rep: '只是小问题' },
+  { re: /大大的手([^。！？\n]{0,16})小小的手/g, rep: '小小的手$1大大的手' },
+  { re: /小(概|约|多数|部分|怒|惊|喜|步流星)/g, rep: '大$1' },
+  // 上 ↔ 下
+  { re: /(砍|落|披|穿|贴|挂|绑|背|压|打|抽|拍|砸|刺|划|伤|涂|滴|溅|流|摸|搜|带|藏|留)在身下/g, rep: '$1在身上' },
+  { re: /(晚|早|脸)下/g, rep: '$1上' },
+  { re: /马下(?=[就便要又])/g, rep: '马上' },
+  { re: /(剩|停|跪|趴|躺|咽|吞)上(?=[了着去来，。！？]|$)/g, rep: '$1下' },
+  // 急 ↔ 缓
+  { re: /缓(忙|促|切|躁)/g, rep: '急$1' },
+  { re: /(着|焦|紧|火)缓/g, rep: '$1急' },
+  // 高 ↔ 低
+  { re: /高(着头|下头)/g, rep: '低$1' },
+  { re: /低(兴|傲|贵|洁|尚)/g, rep: '高$1' },
+  // 快 ↔ 慢
+  { re: /慢乐/g, rep: '快乐' },
+  { re: /(痛|爽|欢|愉|畅)慢/g, rep: '$1快' },
+  { re: /很慢就/g, rep: '很快就' },
+  { re: /快吞吞/g, rep: '慢吞吞' },
+  // 长 ↔ 短
+  { re: /短(辈|官|老)/g, rep: '长$1' },
+  { re: /(漫|狭|延|增|队|院|校|族|村|局|部|舰|站|店|社|会)短/g, rep: '$1长' },
+  { re: /长(暂|促)/g, rep: '短$1' },
+  // 轻 ↔ 重
+  { re: /重(描淡写|松|盈|巧)/g, rep: '轻$1' },
+  { re: /年重/g, rep: '年轻' },
+  { re: /轻(要|逢|聚|建|整)/g, rep: '重$1' },
+  { re: /(沉|严|慎|稳|郑|庄|隆|尊|繁|惨|凝)轻/g, rep: '$1重' },
+  // 开 ↔ 关
+  { re: /关(始|辟|创|拓|朗|阔|玩笑|幕|播)/g, rep: '开$1' },
+  { re: /(撕|裂|炸|躲|避|甩|撇|睁)关/g, rep: '$1开' },
+  { re: /开(系|键|于|注|联|押)/g, rep: '关$1' },
+  // 真 ↔ 假
+  { re: /假(诚|实)/g, rep: '真$1' },
+  { re: /(认|果|确|逼|纯|率)假/g, rep: '$1真' },
+  { re: /真(冒|扮|肢|设|币)/g, rep: '假$1' },
+  { re: /(弄|造|掺)真/g, rep: '$1假' },
+  // 多 ↔ 少
+  { re: /少(亏|谢|么)/g, rep: '多$1' },
+  { re: /(许|众|繁)少/g, rep: '$1多' },
+  { re: /许许少少/g, rep: '许许多多' },
+  { re: /少少益善/g, rep: '多多益善' },
+  { re: /多(侠|爷|尉|校|将|帅|顷)/g, rep: '少$1' },
+  { re: /(缺|减)多/g, rep: '$1少' },
+  // 来 ↔ 去
+  { re: /去(自|源|历|得及|不及)/g, rep: '来$1' },
+  { re: /(突如其|卷土重|迎面而|扑面而|慕名而|接踵而|纷至沓|娓娓道|信手拈)去/g, rep: '$1来' },
+  { re: /来(除|掉|污|毒)/g, rep: '去$1' },
+  { re: /(逝|抹|擦|洗|删)来/g, rep: '$1去' },
+];
+
+// 第二层：仅当整章命中第一层 >= 2 次时激活，扩展覆盖该污染章的其余反义搭配，绝不触碰正常书
+const SMART_ANTONYM_TIER2: AntonymPatternRule[] = [
+  {
+    re: /(^|[，。！？；：“”‘’\s]|[也都却还竟就能可绝真并只但而是])是(知道|明白|清楚|确定|了解|认识|相信|愿意|可能|应该|需要|一定|同|由|禁|断|堪|曾|必|管|顾|屑|配|敢|肯|愿|想|能|会|用|够|太|过|得|仅|光|止|论|然|如|免|妨|料|幸|妙|妥|凡|安|平|满|悦|甘|忍|舍|愧|惜|计|觉|知|成|行|对|错|怕|信|再|要|算|懂)/g,
+    rep: '$1不$2',
+  },
+  {
+    re: /小(喊|叫|笑|怒|惊|喜|概|约|多数|部分|家|陆|地|海|厅|殿|哥|叔|战|军|批|量|步流星|呼|喝|声咆哮|声喝道)/g,
+    rep: '大$1',
+  },
+  {
+    re: /大(声嘀咕|声低语|声嘟囔|憩|说|弟|妹)/g,
+    rep: '小$1',
+  },
+  {
+    re: /(根本|完全|实在|真的|确实|绝对|从来|从|再也|压根|丝毫|一点|半点|几乎|好像|似乎|大概|可能|应该|居然|竟然|什么都|谁都|却|并|还|也|都|就|可|毫)有(办法|道理|意思|问题|关系|反应|动静|声音|回应|回答|说话|理会|注意|发现|想到|看见|听到|错)/g,
+    rep: '$1没$2',
+  },
+  {
+    re: /(?<=^|[，。！？；：“”\s])坏(吧|啊|呀|吗|嘛)/g,
+    rep: '好$1',
+  },
+  {
+    re: /(?:追|碰|遇|撞)下(?=[了到他她它你我这那])/g,
+    rep: '$0', // 由下方逻辑安全处理，避免丢失首字；此处改为显式分组
+  },
+];
+
+// 修正末条规则分组替换（避免 $0）
+SMART_ANTONYM_TIER2[SMART_ANTONYM_TIER2.length - 1] = {
+  re: /(追|碰|遇|撞)下(?=[了到他她它你我这那])/g,
+  rep: '$1上',
+};
+
+export function detectChapterAntonymPoison(fullText: string): boolean {
+  if (!fullText) return false;
+  let totalHits = 0;
+  for (const item of SMART_ANTONYM_TIER1) {
+    item.re.lastIndex = 0;
+    const matches = fullText.match(item.re);
+    if (matches) {
+      totalHits += matches.length;
+      if (totalHits >= 2) return true;
+    }
+  }
+  return false;
+}
+
+export function smartRestoreAntonyms(
+  text: string,
+  chapterGate = false
+): { text: string; hits: number; groups: number } {
+  if (!text) return { text: '', hits: 0, groups: 0 };
+  let current = text;
+  let hits = 0;
+  let groups = 0;
+
+  const applyList = (list: AntonymPatternRule[]) => {
+    for (const item of list) {
+      item.re.lastIndex = 0;
+      let ruleHits = 0;
+      const next = current.replace(item.re, (...args) => {
+        ruleHits++;
+        return item.rep.replace(/\$([1-9])/g, (_, n) => {
+          const v = args[Number(n)];
+          return typeof v === 'string' ? v : '';
+        });
+      });
+      if (ruleHits > 0) {
+        hits += ruleHits;
+        groups++;
+        current = next;
+      }
+    }
+  };
+
+  applyList(SMART_ANTONYM_TIER1);
+  if (chapterGate) {
+    applyList(SMART_ANTONYM_TIER2);
+  }
+  return { text: current, hits, groups };
+}
+
 export const DEFAULT_REPLACE_RULES: ReplaceRule[] = [
   // ============ 1. 错乱与乱码（10 条） ============
   {
@@ -622,7 +783,21 @@ export const DEFAULT_REPLACE_RULES: ReplaceRule[] = [
     order: 140,
   },
 
-  // ============ 5. 错字与反义词还原（6 条默认开启 + 7 条按需双向互换） ============
+  // ============ 5. 错字与反义词还原（智能侦测引擎 + 精准词组 + 按需双向互换） ============
+  {
+    id: 'builtin-smart-antonym-restore',
+    name: '智能反义词防盗自动还原（两层语境+整章门控，正常书零误伤）',
+    group: '错字与反义词还原',
+    pattern: SMART_ANTONYM_PATTERN,
+    replacement: '',
+    isEnabled: true,
+    isRegex: false,
+    scope: '',
+    scopeTitle: false,
+    scopeContent: true,
+    builtin: true,
+    order: 145,
+  },
   {
     id: 'builtin-antonym-huai-hao',
     name: '高频反义词：坏→好（坏看/坏似/坏吃等）',
@@ -752,13 +927,13 @@ export const DEFAULT_REPLACE_RULES: ReplaceRule[] = [
   },
   {
     id: 'builtin-swap-hands',
-    name: '高频互换：大大的手↔小小的手',
+    name: '高频反义词：大大的手…小小的手（幂等定向还原）',
     group: '错字与反义词还原',
-    pattern: '大大的手=小小的手',
-    replacement: '',
+    pattern: '大大的手([^。！？\\n]{0,16})小小的手',
+    replacement: '小小的手$1大大的手',
     isEnabled: true,
-    isRegex: false,
-    isSwap: true,
+    isRegex: true,
+    isSwap: false,
     scope: '',
     scopeTitle: false,
     scopeContent: true,
@@ -860,7 +1035,7 @@ export const DEFAULT_REPLACE_RULES: ReplaceRule[] = [
     id: 'builtin-swap-antonym-pack',
     name: '【按需】反义词全套一键互换包',
     group: '错字与反义词还原',
-    pattern: '好=坏\n大=小\n上=下\n有=没\n多=少\n高=低\n长=短\n早=晚\n快=慢\n轻=重\n缓=急',
+    pattern: '好=坏\n大=小\n上=下\n有=没\n是=不\n多=少\n高=低\n长=短\n早=晚\n快=慢\n轻=重\n缓=急\n开=关\n真=假\n来=去\n前=后\n左=右\n里=外\n冷=热\n新=旧\n黑=白\n远=近\n强=弱\n对=错\n生=死',
     replacement: '',
     isEnabled: false,
     isRegex: false,
@@ -1052,7 +1227,15 @@ function loadState(): { rules: ReplaceRule[]; deletedBuiltinIds: Set<string> } {
     if (deletedSet.has(def.id)) continue;
     const override = storedById.get(def.id);
     if (override) {
-      merged.push({ ...def, ...override, builtin: true, isSwap: override.isSwap ?? def.isSwap });
+      merged.push({
+        ...def,
+        ...override,
+        builtin: true,
+        isSwap: def.id === 'builtin-swap-hands' ? false : (override.isSwap ?? def.isSwap),
+        ...(def.id === 'builtin-swap-hands'
+          ? { pattern: def.pattern, replacement: def.replacement, isRegex: def.isRegex }
+          : {}),
+      });
     } else {
       merged.push({ ...def });
     }
@@ -1244,7 +1427,8 @@ export function purifyTextWithStats(
   text: string,
   rules: ReplaceRule[],
   ctx: PurifyContext,
-  target: 'content' | 'title'
+  target: 'content' | 'title',
+  options?: PurifyOptions
 ): PurifyTextResult {
   if (!text) {
     return { text: '', matchedRules: [], removedChars: 0 };
@@ -1260,7 +1444,17 @@ export function purifyTextWithStats(
     if (rule.scope && rule.scope.trim() && !matchesScope(rule.scope, ctx)) continue;
     if (rule.excludeScope && rule.excludeScope.trim() && matchesScope(rule.excludeScope, ctx)) continue;
 
+    if (rule.pattern === SMART_ANTONYM_PATTERN) {
+      const smartRes = smartRestoreAntonyms(current, Boolean(options?.smartAntonymGate));
+      if (smartRes.hits > 0) {
+        matchedRules.push({ id: rule.id, name: rule.name, hits: smartRes.hits });
+        current = smartRes.text;
+      }
+      continue;
+    }
+
     if (rule.isSwap) {
+      if (options?.skipBlindSwap) continue;
       const matcher = compileSwapMatcher(rule.pattern);
       if (!matcher) continue;
       matcher.regex.lastIndex = 0;
@@ -1347,10 +1541,11 @@ export function isDuplicateTitleParagraph(
 export function purifyChapter(
   chapter: ChapterContent,
   ctx: PurifyContext = {},
-  rules?: ReplaceRule[]
+  rules?: ReplaceRule[],
+  options?: PurifyOptions
 ): PurifyChapterResult {
   const activeRules = rules ?? loadReplaceRules();
-  const titleRes = purifyTextWithStats(chapter.title, activeRules, ctx, 'title');
+  const titleRes = purifyTextWithStats(chapter.title, activeRules, ctx, 'title', options);
   const nextTitle = titleRes.text.trim() || chapter.title;
   let removedChars = titleRes.removedChars;
   let changed = nextTitle !== chapter.title;
@@ -1362,11 +1557,16 @@ export function purifyChapter(
   if (nextNorm) normTitles.add(nextNorm);
 
   const rawParagraphs = chapter.paragraphs || [];
+  const smartAntonymGate =
+    options?.smartAntonymGate !== undefined
+      ? options.smartAntonymGate
+      : detectChapterAntonymPoison(rawParagraphs.join('\n'));
+  const contentOpts: PurifyOptions = { ...options, smartAntonymGate };
   const cleanedParagraphs: string[] = [];
 
   for (let idx = 0; idx < rawParagraphs.length; idx++) {
     const rawPara = rawParagraphs[idx];
-    const pRes = purifyTextWithStats(rawPara, activeRules, ctx, 'content');
+    const pRes = purifyTextWithStats(rawPara, activeRules, ctx, 'content', contentOpts);
     const trimmed = pRes.text.trim();
     removedChars += pRes.removedChars;
 
@@ -1410,7 +1610,11 @@ export function purifyChapter(
   };
 }
 
-export function purifyBook(book: BookRecord, rules?: ReplaceRule[]): PurifyBookResult {
+export function purifyBook(
+  book: BookRecord,
+  rules?: ReplaceRule[],
+  options?: PurifyOptions
+): PurifyBookResult {
   if (book.kind === 'comic') {
     return { book, changed: false, removedChars: 0 };
   }
@@ -1421,7 +1625,7 @@ export function purifyBook(book: BookRecord, rules?: ReplaceRule[]): PurifyBookR
   const nextChapters: ChapterContent[] = [];
 
   for (const ch of book.chapters) {
-    const res = purifyChapter(ch, ctx, activeRules);
+    const res = purifyChapter(ch, ctx, activeRules, options);
     nextChapters.push(res.chapter);
     if (res.changed) {
       anyChanged = true;

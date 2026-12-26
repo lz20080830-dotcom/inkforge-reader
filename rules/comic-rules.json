@@ -361,7 +361,13 @@
     "enabled": true,
     "priority": 75,
     "hostPatterns": [
-      "cn\\.bzmanga\\.com"
+      "bzmanga\\.com",
+      "baozimh\\.com",
+      "baozimh\\.net",
+      "baozimhcn\\.com",
+      "czmanga\\.com",
+      "twmanga\\.com",
+      "webmota\\.com"
     ],
     "encoding": "auto",
     "catalog": {
@@ -391,6 +397,7 @@
         ".detail img"
       ],
       "chapterLinkSelectors": [
+        "#chapter-items .comics-chapters__item, #chapters_other_list .comics-chapters__item",
         ".pure-g .comics-chapters__item a",
         ".pure-g .comics-chapters__item",
         ".chapter-list a",
@@ -413,16 +420,18 @@
         ".title"
       ],
       "contentSelectors": [
+        ".comic-contain",
         ".comic-contain img",
         ".comicpage",
         "#cp_img",
-        ".comic-contain",
         ".reading-content",
         "#comic_pic",
         "article",
         "main"
       ],
       "imageSelectors": [
+        ".comic-contain amp-img",
+        "amp-img.comic-contain__item",
         ".comic-contain img",
         ".comicpage img",
         "#cp_img img",

@@ -1227,6 +1227,249 @@ async function verifyPipeline() {
     const outV113 = execV110(process.execPath, [tsxBinV110, '--input-type=module', '-e', v113Code], { cwd: ROOT, encoding: 'utf-8' });
     assert.ok(outV113.includes('V113_BG_QUEUE_OK'), `v1.1.3 后台搜书/排队/记忆设置校验失败: ${outV113}`);
     console.log('[通过] v1.1.3 后台连续搜书(超24源)/动态线程延时/多书排队与调序/参数记忆与还原校验成功！');
+
+    // 12. 校验 v1.1.4 漫画 amp-img 与分页防串话 + 智能反义字两层门控还原 + 持久化下载历史
+    const v114Code = `
+      import assert from 'node:assert/strict';
+      import fs from 'node:fs';
+      import { load as cheerioLoad } from 'cheerio';
+
+      // 提供基于 cheerio 的轻量 DOMParser 适配层，直接测试真实 src/lib/parser.ts
+      function wrapCheerioEl($, el) {
+        const $el = $(el);
+        return {
+          tagName: (el.tagName || el.name || '').toUpperCase(),
+          get textContent() { return $el.text(); },
+          getAttribute: (name) => {
+            const v = $el.attr(name);
+            return v === undefined ? null : v;
+          },
+          querySelector: (sel) => {
+            const found = $el.find(sel).first();
+            return found.length ? wrapCheerioEl($, found[0]) : null;
+          },
+          querySelectorAll: (sel) => $el.find(sel).toArray().map((n) => wrapCheerioEl($, n)),
+          closest: (sel) => {
+            const found = $el.closest(sel).first();
+            return found.length ? wrapCheerioEl($, found[0]) : null;
+          },
+          remove: () => { $el.remove(); },
+        };
+      }
+      globalThis.DOMParser = class {
+        parseFromString(html) {
+          const $ = cheerioLoad(html);
+          return {
+            title: $('title').text() || '',
+            querySelector: (sel) => {
+              const found = $(sel).first();
+              return found.length ? wrapCheerioEl($, found[0]) : null;
+            },
+            querySelectorAll: (sel) => $(sel).toArray().map((n) => wrapCheerioEl($, n)),
+          };
+        }
+      };
+
+      const mem = new Map();
+      globalThis.localStorage = {
+        getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+        setItem: (k, v) => mem.set(k, String(v)),
+        removeItem: (k) => mem.delete(k),
+      };
+
+      const { parseCatalogPage, parseComicChapterPage, isComicAppPlaceholderUrl } = await import('./src/lib/parser.ts');
+      const {
+        DEFAULT_REPLACE_RULES,
+        detectChapterAntonymPoison,
+        purifyChapter,
+        smartRestoreAntonyms,
+      } = await import('./src/lib/purify.ts');
+      const {
+        clearDownloadHistory,
+        getDownloadHistory,
+        hasDownloadedUrlOrTitle,
+        recordDownloadHistory,
+        reloadDownloadHistoryFromStorage,
+        removeDownloadHistory,
+      } = await import('./src/lib/downloadHistory.ts');
+
+      // 12.1 包子漫画规则与搜书分类核对
+      const comicRules = JSON.parse(fs.readFileSync('./rules/comic-rules.json', 'utf-8'));
+      const baozi = comicRules.find((r) => r.id === 'comic-eit52d');
+      assert.ok(baozi, '应存在包子漫画规则 comic-eit52d');
+      for (const h of ['cn.bzmanga.com', 'cn.baozimhcn.com', 'www.baozimh.net']) {
+        assert.ok(baozi.hostPatterns.some((p) => new RegExp(p, 'i').test(h)), '包子规则应覆盖域名 ' + h);
+      }
+      const searchRules = JSON.parse(fs.readFileSync('./rules/search-rules.json', 'utf-8'));
+      for (const id of ['comm-1nuubbp', 'comm-1krq4zt']) {
+        const sr = searchRules.find((x) => x[0] === id);
+        assert.equal(sr?.[2], 'comic', id + ' 搜书类型必须为 comic');
+      }
+
+      // 12.2 包子漫画正序目录、amp-img (含仅 data-src)、同话 0_0 -> 0_0_2 分页与防误跳下一话
+      const catalogHtml = \`
+        <html><head><title>测试漫画</title></head><body>
+          <h1 class="comics-detail__title">测试漫画</h1>
+          <div class="pure-g">
+            <a class="comics-chapters__item" href="/user/page_direct?comic_id=demo&section_slot=0&chapter_slot=2">第3话</a>
+            <a class="comics-chapters__item" href="/user/page_direct?comic_id=demo&section_slot=0&chapter_slot=1">第2话</a>
+          </div>
+          <div id="chapter-items" class="pure-g">
+            <a class="comics-chapters__item" href="/user/page_direct?comic_id=demo&section_slot=0&chapter_slot=0">第1话</a>
+          </div>
+          <div id="chapters_other_list" class="pure-g">
+            <a class="comics-chapters__item" href="/user/page_direct?comic_id=demo&section_slot=0&chapter_slot=1">第2话</a>
+            <a class="comics-chapters__item" href="/user/page_direct?comic_id=demo&section_slot=0&chapter_slot=2">第3话</a>
+          </div>
+        </body></html>
+      \`;
+      const cat = parseCatalogPage(catalogHtml, 'https://cn.bzmanga.com/comic/demo', baozi, 'utf-8');
+      assert.deepEqual(cat.chapters.map((c) => c.title), ['第1话', '第2话', '第3话'], '应跳过顶部倒序最新话，按正序抓取完整目录');
+
+      const ch0Html = \`
+        <html><body><h1>第1话</h1>
+          <ul class="comic-contain">
+            <amp-img class="comic-contain__item" src="https://s1.bzcdn.net/scomic/demo/0/0/1.jpg"></amp-img>
+            <amp-img class="comic-contain__item" data-src="https://s1.bzcdn.net/scomic/demo/0/0/2.jpg"></amp-img>
+          </ul>
+          <a href="https://cn.bzmanga.com/comic/chapter/demo/0_0_2.html">点击进入下一页</a>
+          <a href="https://cn.bzmanga.com/comic/chapter/demo/0_1.html">点击进入下一话</a>
+        </body></html>
+      \`;
+      const ch0 = parseComicChapterPage(ch0Html, 'https://cn.bzmanga.com/comic/chapter/demo/0_0.html', baozi);
+      assert.equal(ch0.imageUrls.length, 2, '应解析 amp-img 的 src 与 data-src 共 2 张图');
+      assert.equal(ch0.nextPageUrl, 'https://cn.bzmanga.com/comic/chapter/demo/0_0_2.html', '应正确识别同话第 2 页 0_0_2.html');
+
+      const ch1Html = \`
+        <html><body><h1>第2话</h1>
+          <ul class="comic-contain">
+            <amp-img class="comic-contain__item" src="https://s1.bzcdn.net/scomic/demo/0/1/1.jpg"></amp-img>
+            <amp-img class="comic-contain__item" src="https://s1.bzcdn.net/scomic/demo/0/1/2.jpg"></amp-img>
+          </ul>
+          <a href="https://cn.bzmanga.com/comic/chapter/demo/0_2.html">点击进入下一话</a>
+        </body></html>
+      \`;
+      const ch1 = parseComicChapterPage(ch1Html, 'https://cn.bzmanga.com/comic/chapter/demo/0_1.html', baozi);
+      assert.equal(ch1.nextPageUrl, undefined, '0_1.html 不得把“点击进入下一话 (0_2.html)”误判为同话下一页');
+
+      const qrUrl = 'https://s2.bzcdn.net/scomic/meishaonianbangjiashijian-aojianyixi2/0/2-df6a/1.jpg';
+      assert.equal(isComicAppPlaceholderUrl(qrUrl), true, '应识别包子漫画 APP 引导二维码占位图');
+      const appOnlyHtml = \`
+        <html><body><h1>最新话</h1>
+          <ul class="comic-contain">
+            <amp-img class="comic-contain__item" src="\${qrUrl}"></amp-img>
+          </ul>
+        </body></html>
+      \`;
+      const appOnly = parseComicChapterPage(appOnlyHtml, 'https://cn.bzmanga.com/comic/chapter/demo/0_9.html', baozi);
+      assert.equal(appOnly.imageUrls.length, 0, 'APP 二维码占位图应被过滤');
+      assert.equal(appOnly.appOnlyPlaceholder, true, '应标记 appOnlyPlaceholder=true');
+
+      // 12.3 智能反义字两层语境 + 整章门控 + 幂等性 + 正常小说零误伤
+      const poisonParas = [
+        '他缓忙高着头，心里却低兴极了，觉得短辈的话重描淡写。',
+        '这次关始之后，他假诚地说：少亏有你，突如其去帮我解决了。',
+        '大家都是明白为什么会这样，他小喊一声：我根本有办法！',
+        '香奈乎伸出手，大大的手抓住了鬼小小的手。',
+      ];
+      assert.equal(detectChapterAntonymPoison(poisonParas.join('\\n')), true, '污染章应触发整章门控');
+      const restored = purifyChapter({ index: 0, title: '测试污染章', paragraphs: poisonParas, wordCount: 100 }, {}, DEFAULT_REPLACE_RULES);
+      assert.equal(restored.chapter.paragraphs[0], '他急忙低着头，心里却高兴极了，觉得长辈的话轻描淡写。');
+      assert.equal(restored.chapter.paragraphs[1], '这次开始之后，他真诚地说：多亏有你，突如其来帮我解决了。');
+      assert.equal(restored.chapter.paragraphs[2], '大家都不明白为什么会这样，他大喊一声：我根本没办法！');
+      assert.equal(restored.chapter.paragraphs[3], '香奈乎伸出手，小小的手抓住了鬼大大的手。');
+
+      const restoredAgain = purifyChapter(restored.chapter, {}, DEFAULT_REPLACE_RULES);
+      assert.equal(restoredAgain.changed, false, '智能反义字还原必须 100% 幂等，二次运行不回滚');
+
+      const normalParas = [
+        '春雨初歇，少年坐在窗前静静翻阅古卷，嘴角带着温和的笑意。',
+        '“那个坏人到底想干什么？我们有没有其他办法？”他皱眉问道。',
+        '长河落日，微风吹动青竹，他小心收起书签，起身走向门外。',
+      ];
+      assert.equal(detectChapterAntonymPoison(normalParas.join('\\n')), false, '正常小说不得触发反义字门控');
+      const normalRes = purifyChapter({ index: 0, title: '正常章', paragraphs: normalParas, wordCount: 100 }, {}, DEFAULT_REPLACE_RULES);
+      assert.equal(normalRes.changed, false, '正常中文小说章节应零误伤');
+
+      // 校验 skipBlindSwap 跳过手动双向互换，同时保留智能反义字还原
+      const blindSwapRule = [{
+        id: 't-blind', name: '盲目互换', group: '测试',
+        pattern: '甲=乙', replacement: '', isEnabled: true, isRegex: false, isSwap: true,
+        scope: '', scopeTitle: false, scopeContent: true,
+      }, ...DEFAULT_REPLACE_RULES];
+      const skipRes = purifyChapter(
+        { index: 0, title: '跳过互换', paragraphs: ['甲乙丙丁，缓忙赶去。'], wordCount: 10 },
+        {},
+        blindSwapRule,
+        { skipBlindSwap: true }
+      );
+      assert.equal(skipRes.chapter.paragraphs[0], '甲乙丙丁，急忙赶去。', 'skipBlindSwap 应跳过盲目互换但仍执行智能还原');
+
+      // 验证 smartRestoreAntonyms 直接调用
+      assert.equal(smartRestoreAntonyms('慢乐、年重、少谢', false).text, '快乐、年轻、多谢');
+
+      // 12.4 持久化下载历史
+      clearDownloadHistory();
+      const now = Date.now();
+      const h1 = recordDownloadHistory({
+        bookId: 'book-1',
+        title: '《墨韵测试录》',
+        author: '林墨',
+        kind: 'novel',
+        sourceUrl: 'https://www.sdbwx.net/wx_360/',
+        startChap: 1,
+        endChap: 31,
+        chapterCount: 31,
+        totalWords: 80000,
+        status: 'done',
+        startedAt: now - 10000,
+        finishedAt: now - 1000,
+      });
+      // 5s 内同 URL + 同状态去重更新
+      recordDownloadHistory({
+        bookId: 'book-1',
+        title: '《墨韵测试录》',
+        author: '林墨',
+        kind: 'novel',
+        sourceUrl: 'https://www.sdbwx.net/wx_360',
+        startChap: 1,
+        endChap: 31,
+        chapterCount: 31,
+        totalWords: 82000,
+        status: 'done',
+        startedAt: now - 10000,
+        finishedAt: now - 500,
+      });
+      const h2 = recordDownloadHistory({
+        title: '失败测试漫',
+        kind: 'comic',
+        sourceUrl: 'https://cn.bzmanga.com/comic/fail',
+        startChap: 1,
+        endChap: 10,
+        chapterCount: 0,
+        totalWords: 0,
+        status: 'error',
+        error: '仅限原站 APP',
+        startedAt: now - 2000,
+        finishedAt: now,
+      });
+      const reloadedHist = reloadDownloadHistoryFromStorage();
+      assert.equal(reloadedHist.length, 2, '5 秒内同 URL 同状态应去重更新，共 2 条历史');
+      assert.equal(reloadedHist[0].id, h2.id, '下载历史应按完成时间倒序排列');
+      assert.equal(reloadedHist[1].totalWords, 82000, '去重更新应保留最新统计');
+      assert.equal(hasDownloadedUrlOrTitle('https://www.sdbwx.net/wx_360', ''), true, '应命中已下载 URL（忽略尾斜杠）');
+      assert.equal(hasDownloadedUrlOrTitle('', '墨韵测试录'), true, '应命中已下载书名（忽略书名号）');
+      assert.equal(hasDownloadedUrlOrTitle('https://cn.bzmanga.com/comic/fail', '失败测试漫'), false, '失败记录不应标为已下载');
+      removeDownloadHistory(h1.id);
+      assert.equal(getDownloadHistory().length, 1);
+      clearDownloadHistory();
+      assert.equal(getDownloadHistory().length, 0);
+
+      console.log('V114_ALL_OK');
+    `;
+    const outV114 = execV110(process.execPath, [tsxBinV110, '--input-type=module', '-e', v114Code], { cwd: ROOT, encoding: 'utf-8' });
+    assert.ok(outV114.includes('V114_ALL_OK'), `v1.1.4 专项校验失败: ${outV114}`);
+    console.log('[通过] v1.1.4 漫画 amp-img 与分页防串话/APP占位图拦截/智能反义字两层门控还原/持久化下载历史校验成功！');
   } finally {
     server.close();
   }

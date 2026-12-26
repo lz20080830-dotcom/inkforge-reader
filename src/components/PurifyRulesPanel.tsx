@@ -20,6 +20,7 @@ import {
   PURIFY_SAMPLE_TEXT,
   PURIFY_SAMPLE_TITLE,
   deleteReplaceRule,
+  detectChapterAntonymPoison,
   exportReplaceRulesToLegadoJson,
   importReplaceRulesBulk,
   isDuplicateTitleParagraph,
@@ -170,8 +171,9 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
       if (nextNorm) normTitles.add(nextNorm);
 
       let contentIdx = 0;
+      const smartAntonymGate = detectChapterAntonymPoison(bodyLines.join('\n'));
       for (const line of bodyLines) {
-        const res = purifyTextWithStats(line, rules, ctx, 'content');
+        const res = purifyTextWithStats(line, rules, ctx, 'content', { smartAntonymGate });
         removedChars += res.removedChars;
         for (const h of res.matchedRules) {
           const prev = hitMap.get(h.id);

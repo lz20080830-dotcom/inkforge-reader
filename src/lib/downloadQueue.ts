@@ -1,6 +1,7 @@
 import { fetchFullCatalog, scrapeBook, type ContentMode } from './scraper';
 import { generateEpub } from './exporters';
 import { getScrapeSettings, subscribeScrapeSettings } from './scrapeSettings';
+import { recordDownloadHistory } from './downloadHistory';
 import type {
   BookRecord,
   CatalogResult,
@@ -164,11 +165,19 @@ async function runTask(taskId: string): Promise<void> {
   const ctrl = new AbortController();
   controllers.set(taskId, ctrl);
   pausedFlags.set(taskId, false);
+  const startedAt = Date.now();
+  let lastFailedChapters = 0;
+  let resolvedRuleId = initialTask.ruleId;
+  let resolvedRuleName: string | undefined;
 
   try {
     let catalog = initialTask.catalog;
     let startChap = initialTask.startChap;
     let endChap = initialTask.endChap;
+    if (catalog) {
+      resolvedRuleId = catalog.ruleId || initialTask.ruleId;
+      resolvedRuleName = catalog.ruleName;
+    }
 
     if (!catalog) {
       updateTask(taskId, {
@@ -210,6 +219,8 @@ async function runTask(taskId: string): Promise<void> {
       }
 
       catalog = parsed;
+      resolvedRuleId = parsed.ruleId || initialTask.ruleId;
+      resolvedRuleName = parsed.ruleName;
       startChap = 1;
       endChap = parsed.chapters.length;
       updateTask(taskId, {
@@ -249,6 +260,7 @@ async function runTask(taskId: string): Promise<void> {
       applyPurify: initialTask.applyPurify,
       onLog: (entry) => appendTaskLog(taskId, entry),
       onProgress: (p) => {
+        lastFailedChapters = p.failed;
         const nextStatus: QueueTaskStatus =
           p.phase === 'paused' ? 'paused' : p.phase === 'cancelled' ? 'cancelled' : 'running';
         updateTask(taskId, { status: nextStatus, progress: p });
@@ -294,7 +306,7 @@ async function runTask(taskId: string): Promise<void> {
         phase: 'done',
         done: readyBook.chapters.length,
         total: readyBook.chapters.length,
-        failed: 0,
+        failed: lastFailedChapters,
         currentTitle:
           readyBook.kind === 'comic'
             ? `抓图完成（${readyBook.totalImages || 0} 页），已加入书架`
@@ -302,9 +314,29 @@ async function runTask(taskId: string): Promise<void> {
         speedCharsPerSec: 0,
       },
     });
+    recordDownloadHistory({
+      bookId: readyBook.id,
+      title: readyBook.title,
+      author: readyBook.author,
+      kind: readyBook.kind || 'novel',
+      sourceUrl: initialTask.sourceUrl,
+      ruleId: resolvedRuleId,
+      ruleName: resolvedRuleName,
+      startChap,
+      endChap,
+      chapterCount: readyBook.chapters.length,
+      totalWords: readyBook.totalWords,
+      totalImages: readyBook.totalImages,
+      failedChapters: lastFailedChapters,
+      status: 'done',
+      startedAt,
+      finishedAt: Date.now(),
+    });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const current = tasks.find((t) => t.id === taskId);
+    const finalKind =
+      current?.catalog?.kind === 'comic' || initialTask.contentMode === 'comic' ? 'comic' : 'novel';
     if (ctrl.signal.aborted || msg.includes('取消')) {
       updateTask(taskId, {
         status: 'cancelled',
@@ -313,6 +345,23 @@ async function runTask(taskId: string): Promise<void> {
           phase: 'cancelled',
           currentTitle: '已取消',
         },
+      });
+      recordDownloadHistory({
+        title: current?.title || initialTask.title,
+        author: current?.author || initialTask.author,
+        kind: finalKind,
+        sourceUrl: initialTask.sourceUrl,
+        ruleId: resolvedRuleId,
+        ruleName: resolvedRuleName,
+        startChap: current?.startChap ?? initialTask.startChap,
+        endChap: current?.endChap ?? initialTask.endChap,
+        chapterCount: current?.progress.done ?? 0,
+        totalWords: 0,
+        failedChapters: lastFailedChapters,
+        status: 'cancelled',
+        error: '已手动取消',
+        startedAt,
+        finishedAt: Date.now(),
       });
     } else {
       appendTaskLog(taskId, { time: nowTime(), level: 'error', message: msg });
@@ -324,6 +373,23 @@ async function runTask(taskId: string): Promise<void> {
           phase: 'error',
           currentTitle: msg,
         },
+      });
+      recordDownloadHistory({
+        title: current?.title || initialTask.title,
+        author: current?.author || initialTask.author,
+        kind: finalKind,
+        sourceUrl: initialTask.sourceUrl,
+        ruleId: resolvedRuleId,
+        ruleName: resolvedRuleName,
+        startChap: current?.startChap ?? initialTask.startChap,
+        endChap: current?.endChap ?? initialTask.endChap,
+        chapterCount: current?.progress.done ?? 0,
+        totalWords: 0,
+        failedChapters: lastFailedChapters,
+        status: 'error',
+        error: msg,
+        startedAt,
+        finishedAt: Date.now(),
       });
     }
   } finally {

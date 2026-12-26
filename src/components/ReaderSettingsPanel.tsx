@@ -484,7 +484,7 @@ export function ReaderSettingsPanel({
                 </div>
                 <div className="mt-0.5 text-[11px] leading-snug" style={{ color: theme.muted }}>
                   {purifyEnabled
-                    ? `已启用 ${activePurifyCount} 条 · 已净化 ${removedChars.toLocaleString()} 字`
+                    ? `已启用 ${activePurifyCount} 条（含智能反义字还原）· 已净化 ${removedChars.toLocaleString()} 字`
                     : '已暂停，显示原文'}
                 </div>
               </div>

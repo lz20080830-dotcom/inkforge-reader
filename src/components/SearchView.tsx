@@ -35,6 +35,7 @@ import {
   togglePauseBackgroundSearch,
 } from '../lib/searchStore';
 import { enqueueUrlTask } from '../lib/downloadQueue';
+import { hasDownloadedUrlOrTitle, subscribeDownloadHistory } from '../lib/downloadHistory';
 import { BookCover } from './BookCover';
 import { ResetScrapeSettingsModal } from './ResetScrapeSettingsModal';
 import type { SearchBookSourceHit } from '../types';
@@ -85,6 +86,7 @@ export const SearchView = forwardRef<SearchViewHandle, SearchViewProps>(function
   const [showSpeedSettings, setShowSpeedSettings] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [rulesVersion, setRulesVersion] = useState(0);
+  const [historyVersion, setHistoryVersion] = useState(0);
 
   const lastPendingNonceRef = useRef<number>(0);
 
@@ -92,6 +94,7 @@ export const SearchView = forwardRef<SearchViewHandle, SearchViewProps>(function
   useEffect(() => subscribeSearch(setSearchState), []);
   useEffect(() => subscribeScrapeSettings(setSettings), []);
   useEffect(() => subscribeRulesChange(() => setRulesVersion((v) => v + 1)), []);
+  useEffect(() => subscribeDownloadHistory(() => setHistoryVersion((v) => v + 1)), []);
 
   const counts = useMemo(() => getSearchableCount(), [rulesVersion]);
 
@@ -434,6 +437,9 @@ export const SearchView = forwardRef<SearchViewHandle, SearchViewProps>(function
           {searchState.books.map((book) => {
             const expanded = expandedKeys.has(book.key);
             const primary = book.sources[0];
+            const isDownloaded =
+              historyVersion >= 0 &&
+              hasDownloadedUrlOrTitle(primary.bookUrl, book.name);
             return (
               <article
                 key={book.key}
@@ -466,6 +472,11 @@ export const SearchView = forwardRef<SearchViewHandle, SearchViewProps>(function
                           <span className="rounded-full bg-jade-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-jade">
                             {book.sources.length} 个书源
                           </span>
+                          {isDownloaded && (
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                              已下载
+                            </span>
+                          )}
                         </div>
                         <div className="mt-1 text-xs text-ink-500">
                           作者：{book.author || '佚名'}

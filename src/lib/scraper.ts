@@ -248,6 +248,26 @@ async function fetchSingleChapterWithPagination(
   };
 }
 
+function expandComicKnownChapterUrls(knownChapterUrls: Set<string>): Set<string> {
+  const expanded = new Set<string>(knownChapterUrls);
+  for (const u of knownChapterUrls) {
+    try {
+      const obj = new URL(u);
+      if (obj.pathname.includes('/user/page_direct')) {
+        const comicId = obj.searchParams.get('comic_id');
+        const sectionSlot = obj.searchParams.get('section_slot') ?? '0';
+        const chapterSlot = obj.searchParams.get('chapter_slot');
+        if (comicId && chapterSlot !== null && /^\d+$/.test(sectionSlot) && /^\d+$/.test(chapterSlot)) {
+          expanded.add(`${obj.origin}/comic/chapter/${comicId}/${sectionSlot}_${chapterSlot}.html`);
+        }
+      }
+    } catch {
+      // 忽略非法 URL
+    }
+  }
+  return expanded;
+}
+
 async function fetchSingleComicChapter(
   ref: ChapterRef,
   rule: SiteRule,
@@ -258,10 +278,12 @@ async function fetchSingleComicChapter(
   signal?: AbortSignal,
   maxSubPages = 60
 ): Promise<{ chapter: ChapterContent; images: StoredComicImage[]; firstBlob?: Blob }> {
+  const expandedKnownUrls = expandComicKnownChapterUrls(knownChapterUrls);
   const visited = new Set<string>();
   let currentUrl: string | undefined = ref.url;
   let title = ref.title;
   let pagesFetched = 0;
+  let hitAppOnlyPlaceholder = false;
   const imageEntries: Array<{ url: string; pageReferer: string }> = [];
   const seenImgUrls = new Set<string>();
 
@@ -271,10 +293,11 @@ async function fetchSingleComicChapter(
     const resp = await fetchHtml(currentUrl, { encoding, referer });
     if (resp.finalUrl !== currentUrl && visited.has(resp.finalUrl)) break;
     visited.add(resp.finalUrl);
-    const parsed = parseComicChapterPage(resp.html, resp.finalUrl, rule, knownChapterUrls);
+    const parsed = parseComicChapterPage(resp.html, resp.finalUrl, rule, expandedKnownUrls);
     pagesFetched++;
 
     if (!title && parsed.title) title = parsed.title;
+    if (parsed.appOnlyPlaceholder) hitAppOnlyPlaceholder = true;
     for (const imgUrl of parsed.imageUrls) {
       if (!seenImgUrls.has(imgUrl)) {
         seenImgUrls.add(imgUrl);
@@ -282,6 +305,10 @@ async function fetchSingleComicChapter(
       }
     }
     currentUrl = parsed.nextPageUrl && !visited.has(parsed.nextPageUrl) ? parsed.nextPageUrl : undefined;
+  }
+
+  if (hitAppOnlyPlaceholder && imageEntries.length === 0) {
+    throw new Error('该话被源站限制为仅限原站 APP 阅读（网页端仅返回二维码占位图），建议在聚合搜书切换其他漫画源');
   }
 
   // 并发 3 路下载本话图片（附带章节页 Referer 防盗链）
@@ -513,7 +540,7 @@ export async function scrapeBook(
               let chapter = rawChapter;
               let purifiedRemoved = 0;
               if (applyPurify && activeReplaceRules.length > 0) {
-                const pRes = purifyChapter(rawChapter, purifyCtx, activeReplaceRules);
+                const pRes = purifyChapter(rawChapter, purifyCtx, activeReplaceRules, { skipBlindSwap: true });
                 chapter = pRes.chapter;
                 purifiedRemoved = pRes.removedChars;
               }
@@ -590,6 +617,10 @@ export async function scrapeBook(
       speedCharsPerSec: 0,
     });
     throw new Error('抓取任务已取消');
+  }
+
+  if (isComic && totalImages === 0) {
+    throw new Error('未能抓取到有效漫画图片（可能该漫画被源站限制仅限原站 APP 查看，建议切换其他漫画源）');
   }
 
   if (!coverDataUrl && fallbackCoverBlob) {

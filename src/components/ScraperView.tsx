@@ -10,6 +10,7 @@ import {
   ChevronsUp,
   Download,
   Globe,
+  History,
   ListPlus,
   Loader2,
   Pause,
@@ -38,6 +39,7 @@ import {
   cancelQueueTask,
   clearFinishedQueueTasks,
   enqueueBookTask,
+  enqueueUrlTask,
   getQueueTasks,
   moveQueueTask,
   removeQueueTask,
@@ -46,6 +48,13 @@ import {
   togglePauseQueueTask,
   type QueueTaskStatus,
 } from '../lib/downloadQueue';
+import {
+  clearDownloadHistory,
+  getDownloadHistory,
+  removeDownloadHistory,
+  subscribeDownloadHistory,
+  type DownloadHistoryRecord,
+} from '../lib/downloadHistory';
 import { ResetScrapeSettingsModal } from './ResetScrapeSettingsModal';
 import type {
   BookRecord,
@@ -67,10 +76,11 @@ export interface PendingScrapeRequest {
 interface ScraperViewProps {
   pendingScrape?: PendingScrapeRequest | null;
   onBookReady: (book: BookRecord, openImmediately: boolean) => Promise<void>;
+  onOpenBookById?: (bookId: string) => Promise<void>;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
-export function ScraperView({ pendingScrape, onBookReady, onNotify }: ScraperViewProps) {
+export function ScraperView({ pendingScrape, onBookReady, onOpenBookById, onNotify }: ScraperViewProps) {
   const initialDraft = useMemo(() => getScraperSession(), []);
   const [settings, setSettings] = useState(() => getScrapeSettings());
 
@@ -85,6 +95,10 @@ export function ScraperView({ pendingScrape, onBookReady, onNotify }: ScraperVie
   const [showLogs, setShowLogs] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [expandedTaskLogId, setExpandedTaskLogId] = useState<string | null>(null);
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const [historyOpen, setHistoryOpen] = useState(true);
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'done' | 'failed'>('all');
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
 
   const [parsingCatalog, setParsingCatalog] = useState(false);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -96,6 +110,7 @@ export function ScraperView({ pendingScrape, onBookReady, onNotify }: ScraperVie
 
   useEffect(() => subscribeScrapeSettings(setSettings), []);
   useEffect(() => subscribeQueue(() => setQueueVersion((v) => v + 1)), []);
+  useEffect(() => subscribeDownloadHistory(() => setHistoryVersion((v) => v + 1)), []);
   useEffect(() => subscribeRulesChange(() => setRulesVersion((v) => v + 1)), []);
 
   // 同步当前解析草稿到会话缓存，切换标签页再回来不丢失目录与输入
@@ -104,6 +119,12 @@ export function ScraperView({ pendingScrape, onBookReady, onNotify }: ScraperVie
   }, [url, ruleId, catalog, startChap, endChap, logs]);
 
   const queueTasks = useMemo(() => getQueueTasks(), [queueVersion]);
+  const downloadHistory = useMemo(() => getDownloadHistory(), [historyVersion]);
+  const filteredHistory = useMemo(() => {
+    if (historyFilter === 'done') return downloadHistory.filter((h) => h.status === 'done');
+    if (historyFilter === 'failed') return downloadHistory.filter((h) => h.status !== 'done');
+    return downloadHistory;
+  }, [downloadHistory, historyFilter]);
   const ruleStats = useMemo(() => getRuleCount(), [rulesVersion]);
   const dropdownRules = useMemo(() => {
     const custom = loadCustomRules().slice(0, 40);
@@ -583,6 +604,232 @@ export function ScraperView({ pendingScrape, onBookReady, onNotify }: ScraperVie
           </div>
         </section>
       )}
+
+      {/* 持久化下载历史记录卡片 */}
+      <section className="mt-5 overflow-hidden rounded-2xl border border-paper-line bg-paper-card shadow-card">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+          <button
+            type="button"
+            onClick={() => setHistoryOpen((v) => !v)}
+            className="inline-flex min-w-0 items-center gap-2 text-left"
+          >
+            <History className="h-4 w-4 shrink-0 text-seal" />
+            <h2 className="font-serif text-sm font-bold text-brand md:text-base">
+              下载历史
+            </h2>
+            <span className="rounded-full bg-paper-soft px-2 py-0.5 font-mono text-[11px] text-ink-600">
+              {downloadHistory.length}
+            </span>
+            {historyOpen ? (
+              <ChevronUp className="h-4 w-4 shrink-0 text-ink-400" />
+            ) : (
+              <ChevronDown className="h-4 w-4 shrink-0 text-ink-400" />
+            )}
+          </button>
+
+          {downloadHistory.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              {confirmClearHistory ? (
+                <>
+                  <span className="text-seal">确认清空？</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearDownloadHistory();
+                      setConfirmClearHistory(false);
+                      onNotify('已清空下载历史', 'info');
+                    }}
+                    className="rounded-lg bg-seal px-2 py-1 font-medium text-white hover:bg-seal-hover"
+                  >
+                    确认
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearHistory(false)}
+                    className="rounded-lg border border-paper-line px-2 py-1 text-ink-600 hover:bg-paper-soft"
+                  >
+                    取消
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearHistory(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-paper-line px-2.5 py-1 text-ink-500 transition hover:border-seal/40 hover:text-seal"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>清空历史</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {historyOpen && (
+          <div className="border-t border-paper-line/80 px-4 pb-4 pt-3">
+            {downloadHistory.length > 0 && (
+              <div className="mb-3 inline-flex overflow-hidden rounded-lg border border-paper-line bg-paper-soft/70 p-0.5 text-[11px]">
+                {(
+                  [
+                    { id: 'all', label: `全部 (${downloadHistory.length})` },
+                    { id: 'done', label: `已完成 (${downloadHistory.filter((h) => h.status === 'done').length})` },
+                    { id: 'failed', label: `失败/取消 (${downloadHistory.filter((h) => h.status !== 'done').length})` },
+                  ] as const
+                ).map((tabOpt) => (
+                  <button
+                    key={tabOpt.id}
+                    type="button"
+                    onClick={() => setHistoryFilter(tabOpt.id)}
+                    className={`rounded-md px-2.5 py-1 font-medium transition ${
+                      historyFilter === tabOpt.id
+                        ? 'bg-brand text-paper shadow-sm'
+                        : 'text-ink-600 hover:text-brand'
+                    }`}
+                  >
+                    {tabOpt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {filteredHistory.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-paper-deep/80 bg-paper/50 px-3 py-5 text-center text-xs text-ink-400">
+                {downloadHistory.length === 0
+                  ? '暂无下载历史。抓取完成、失败或取消的任务会自动保存在这里，重启应用不丢失。'
+                  : '当前筛选下没有历史记录。'}
+              </p>
+            ) : (
+              <div className="max-h-96 space-y-2.5 overflow-auto pr-0.5 scrollbar-thin">
+                {filteredHistory.map((item: DownloadHistoryRecord) => {
+                  let host = item.sourceUrl;
+                  try {
+                    host = new URL(item.sourceUrl).hostname;
+                  } catch {
+                    // 保留原字符串
+                  }
+                  const timeLabel = new Date(item.finishedAt).toLocaleString('zh-CN', {
+                    month: '2-digit',
+                    day: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false,
+                  });
+                  const badge =
+                    item.status === 'done'
+                      ? { label: '已完成', cls: 'bg-jade-soft text-jade' }
+                      : item.status === 'cancelled'
+                        ? { label: '已取消', cls: 'bg-paper-soft text-ink-500' }
+                        : { label: '失败', cls: 'bg-red-100 text-red-700' };
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-paper-line/90 bg-paper/65 p-3 text-xs"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${badge.cls}`}>
+                              {badge.label}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                                item.kind === 'comic'
+                                  ? 'bg-seal-soft text-seal'
+                                  : 'bg-brand-soft text-brand'
+                              }`}
+                            >
+                              {item.kind === 'comic' ? '漫画' : '小说'}
+                            </span>
+                            <span className="truncate font-serif text-sm font-bold text-brand">
+                              {item.title}
+                            </span>
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-500">
+                            {item.author && <span>{item.author}</span>}
+                            <span className="font-mono text-ink-400">{host}</span>
+                            {item.ruleName && <span>{item.ruleName}</span>}
+                            <span>
+                              第 {item.startChap}-{item.endChap} {item.kind === 'comic' ? '话' : '章'}
+                            </span>
+                            {item.status === 'done' && (
+                              <span>
+                                {item.kind === 'comic'
+                                  ? `${item.totalImages || 0} 页`
+                                  : `${item.totalWords.toLocaleString()} 字`}
+                              </span>
+                            )}
+                            {item.failedChapters ? (
+                              <span className="text-amber-600">失败 {item.failedChapters} 章</span>
+                            ) : null}
+                            <span className="font-mono text-ink-400">{timeLabel}</span>
+                          </div>
+                          {item.error && (
+                            <div className="mt-1 line-clamp-2 text-[11px] text-seal">
+                              {item.error}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        {item.status === 'done' && item.bookId && onOpenBookById && (
+                          <button
+                            type="button"
+                            onClick={() => void onOpenBookById(item.bookId!)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-brand px-2.5 py-1 text-[11px] font-medium text-paper transition hover:bg-brand-hover"
+                          >
+                            <BookOpenCheck className="h-3 w-3" />
+                            <span>打开阅读</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            enqueueUrlTask({
+                              url: item.sourceUrl,
+                              title: item.title,
+                              author: item.author,
+                              ruleId: item.ruleId || 'auto',
+                              contentMode: item.kind,
+                            });
+                            onNotify(`已重新加入后台队列：《${item.title}》`, 'success');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-brand/30 bg-brand-soft px-2.5 py-1 text-[11px] font-medium text-brand transition hover:bg-brand hover:text-paper"
+                        >
+                          <RotateCw className="h-3 w-3" />
+                          <span>再次入队</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUrl(item.sourceUrl);
+                            if (item.ruleId) setRuleId(item.ruleId);
+                            updateScrapeSettings({ contentMode: item.kind });
+                            onNotify(`已填入网址：《${item.title}》`, 'info');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-paper-line bg-paper-card px-2.5 py-1 text-[11px] text-ink-700 transition hover:border-brand/40 hover:text-brand"
+                        >
+                          <Globe className="h-3 w-3" />
+                          <span>填入网址</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeDownloadHistory(item.id)}
+                          className="ml-auto inline-flex items-center gap-1 rounded-lg p-1 text-ink-400 transition hover:bg-seal-soft hover:text-seal"
+                          title="删除该条历史"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
 
       {/* 步骤 ①：网址与记忆参数设置 */}
       <section className="mt-6 rounded-2xl border border-paper-line bg-paper-card p-5 shadow-soft md:p-6">

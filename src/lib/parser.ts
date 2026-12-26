@@ -10,6 +10,7 @@ export interface ParsedComicChapterPage {
   title: string;
   imageUrls: string[];
   nextPageUrl?: string;
+  appOnlyPlaceholder?: boolean;
 }
 
 function resolveUrl(href: string | null | undefined, baseUrl: string): string | undefined {
@@ -174,6 +175,11 @@ interface ChapterPageCompareResult {
   relation: 'none' | 'prev_or_same' | 'next';
   isExactNext: boolean;
   nextPage: number;
+  isSubPagePrefix?: boolean;
+}
+
+function escapeRegExpLocal(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function compareSameChapterPage(baseObj: URL, nextObj: URL): ChapterPageCompareResult {
@@ -205,6 +211,22 @@ function compareSameChapterPage(baseObj: URL, nextObj: URL): ChapterPageCompareR
         };
       }
       return { relation: 'prev_or_same', isExactNext: false, nextPage };
+    }
+  }
+
+  // 情况 A2：直接同章路径加分页后缀（如 0_0.html -> 0_0_2.html、123.html -> 123_2.html）
+  const nextPrefixMatch = nextNoExt.match(new RegExp(`^${escapeRegExpLocal(baseNoExt)}[_-]p?(\\d{1,3})$`, 'i'));
+  if (nextPrefixMatch) {
+    const p = parseInt(nextPrefixMatch[1], 10);
+    if (Number.isFinite(p) && p >= 1 && p <= 99) {
+      return { relation: 'next', isExactNext: p === 1 || p === 2, nextPage: p, isSubPagePrefix: true };
+    }
+  }
+  const basePrefixMatch = baseNoExt.match(new RegExp(`^${escapeRegExpLocal(nextNoExt)}[_-]p?(\\d{1,3})$`, 'i'));
+  if (basePrefixMatch) {
+    const p = parseInt(basePrefixMatch[1], 10);
+    if (Number.isFinite(p) && p >= 1 && p <= 99) {
+      return { relation: 'prev_or_same', isExactNext: false, nextPage: 0, isSubPagePrefix: true };
     }
   }
 
@@ -378,13 +400,16 @@ function findChapterNextPageUrl(
   };
 
   const isPrevOrNavText = (text: string): boolean => {
-    return /上一页|上一章|上页|上章|目录|返回|首页|书架/.test(text);
+    return /上一页|上一章|上一话|上页|上章|上话|目录|返回|首页|书架/.test(text);
+  };
+  const isNextEpisodeText = (text: string): boolean => {
+    return /(?:下一章|下章|下一话|下话)/.test(text) && !/(?:下一页|下页)/.test(text);
   };
 
   const allAnchors = Array.from(doc.querySelectorAll('a[href]'));
   const sameStemHigher: Array<{ absUrl: string; page: number }> = [];
 
-  // 优先级 1：同章 URL 精确递增（即使按钮文字写成“下一章”或纯数字“2”也能命中）
+  // 优先级 1：同章 URL 精确递增（即使按钮文字写成纯数字“2”也能命中；明确写着“下一话/下一章”时仅允许真子页前缀）
   for (const el of allAnchors) {
     const text = el.textContent?.replace(/\s+/g, ' ').trim() || '';
     if (isPrevOrNavText(text)) continue;
@@ -399,6 +424,7 @@ function findChapterNextPageUrl(
     if (isExcludedUrl(absUrl, nextObj)) continue;
     const cmp = compareSameChapterPage(baseObj, nextObj);
     if (cmp.relation === 'next') {
+      if (isNextEpisodeText(text) && !cmp.isSubPagePrefix) continue;
       if (cmp.isExactNext) {
         return absUrl;
       }
@@ -424,7 +450,7 @@ function findChapterNextPageUrl(
     const aria = el.getAttribute('aria-label') || '';
     const isNextMatch = regex.test(text) || /next/i.test(rel) || regex.test(aria);
     if (!isNextMatch) continue;
-    if (/下一章|下章|上一页|上一章|上页|上章|目录|尾页/.test(text) && !/下一页|下页/.test(text)) {
+    if (/下一章|下章|下一话|下话|上一页|上一章|上一话|上页|上章|上话|目录|尾页/.test(text) && !/下一页|下页/.test(text)) {
       continue;
     }
     const absUrl = resolveUrl(el.getAttribute('href'), baseUrl);
@@ -928,6 +954,16 @@ export function parseChapterPage(
 const COMIC_IMG_NOISE_RE =
   /(?:logo|icon|avatar|favicon|qrcode|wechat|weixin|alipay|loading|blank|spacer|placeholder|pixel|1x1|banner|ad[_-]|\/ads?\/|badge|emoji)/i;
 
+const COMIC_APP_PLACEHOLDER_PATTERNS: RegExp[] = [
+  /\/scomic\/meishaonianbangjiashijian-aojianyixi2\/0\/2-df6a\/1\.jpg/i,
+  /(?:download[_-]?app|app[_-]?only|use[_-]?app|app[_-]?qrcode|qr[_-]?code)[^/]*\.(?:jpg|jpeg|png|webp)/i,
+];
+
+export function isComicAppPlaceholderUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  return COMIC_APP_PLACEHOLDER_PATTERNS.some((re) => re.test(rawUrl));
+}
+
 const COMIC_DEFAULT_ATTRS = [
   'data-original',
   'data-src',
@@ -1043,13 +1079,19 @@ export function parseComicChapterPage(
 
   const seen = new Set<string>();
   const imageUrls: string[] = [];
+  let foundAppPlaceholder = false;
   const pushImg = (u?: string) => {
-    if (!u || seen.has(u)) return;
+    if (!u) return;
+    if (isComicAppPlaceholderUrl(u)) {
+      foundAppPlaceholder = true;
+      return;
+    }
+    if (seen.has(u)) return;
     seen.add(u);
     imageUrls.push(u);
   };
 
-  // 1. 优先按 imageSelectors / contentSelectors 查找 <img>
+  // 1. 优先按 imageSelectors / contentSelectors 查找 <img> 与 <amp-img>
   const selectors = Array.from(
     new Set([...(rule.chapter.imageSelectors || []), ...(rule.chapter.contentSelectors || [])])
   );
@@ -1062,31 +1104,42 @@ export function parseComicChapterPage(
     }
     if (nodes.length === 0) continue;
     const before = imageUrls.length;
+    const hadPlaceholderBefore = foundAppPlaceholder;
     for (const node of nodes) {
-      if (node.tagName.toLowerCase() === 'img') {
+      const tag = node.tagName.toLowerCase();
+      if (tag === 'img' || tag === 'amp-img') {
         pushImg(extractUrlFromImgElement(node, attrs, baseUrl));
       } else {
-        for (const img of Array.from(node.querySelectorAll('img'))) {
+        for (const img of Array.from(node.querySelectorAll('img, amp-img'))) {
           pushImg(extractUrlFromImgElement(img, attrs, baseUrl));
         }
       }
     }
     if (imageUrls.length > before) break;
+    if (foundAppPlaceholder && !hadPlaceholderBefore) break;
   }
 
-  // 2. 若 DOM 图片少于 2 张，尝试从 <script> 内安全扫描图片数组 URL
-  if (imageUrls.length < 2) {
+  // 2. 若有效 DOM 图片少于 2 张且未判定为 APP 占位图，尝试从 <script> 内安全扫描图片数组 URL
+  if (imageUrls.length < 2 && !foundAppPlaceholder) {
     for (const u of extractComicUrlsFromScripts(doc, baseUrl)) {
       pushImg(u);
     }
   }
 
-  // 3. 若仍为空，回退扫描页面内所有剩余 <img>
-  if (imageUrls.length === 0) {
-    for (const img of Array.from(doc.querySelectorAll('img'))) {
-      if (img.closest('header, footer, nav, .logo, .ad, .ads, .qrcode')) continue;
-      pushImg(extractUrlFromImgElement(img, attrs, baseUrl));
+  // 3. 若仍为空且未判定为 APP 占位图，回退扫描页面内所有剩余 <img> / <amp-img>（剔除推荐区与封面）
+  if (imageUrls.length === 0 && !foundAppPlaceholder) {
+    for (const img of Array.from(doc.querySelectorAll('img, amp-img'))) {
+      if (img.closest('header, footer, nav, .logo, .ad, .ads, .qrcode, .recommend, .guess-like, .comics-card')) {
+        continue;
+      }
+      const u = extractUrlFromImgElement(img, attrs, baseUrl);
+      if (u && /\/cover\//i.test(u)) continue;
+      pushImg(u);
     }
+  }
+
+  if (imageUrls.length === 0 && foundAppPlaceholder) {
+    return { title, imageUrls: [], nextPageUrl, appOnlyPlaceholder: true };
   }
 
   return { title, imageUrls, nextPageUrl };
