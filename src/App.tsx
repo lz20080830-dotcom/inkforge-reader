@@ -281,7 +281,7 @@ export default function App() {
               <span className={`h-2 w-2 rounded-full ${isTauri ? 'bg-jade' : 'bg-amber-500'}`} />
               <span>{isTauri ? 'Tauri 原生抓取引擎' : 'Web 本地代理模式'}</span>
             </div>
-            <div className="mt-1 text-ink-400">v1.1.4 · foliate-js EPUB 3</div>
+            <div className="mt-1 text-ink-400">v1.1.5 · foliate-js EPUB 3</div>
           </div>
         </div>
       </aside>
@@ -303,7 +303,7 @@ export default function App() {
           title={isTauri ? 'Tauri 原生模式' : 'Web 代理模式'}
         >
           <span className={`h-1.5 w-1.5 rounded-full ${isTauri ? 'bg-jade' : 'bg-amber-500'}`} />
-          <span>v1.1.4 · {isTauri ? '原生内核' : '代理模式'}</span>
+          <span>v1.1.5 · {isTauri ? '原生内核' : '代理模式'}</span>
         </span>
       </header>
 

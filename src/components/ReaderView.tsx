@@ -18,6 +18,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  Replace,
   Search,
   Settings2,
   SkipBack,
@@ -32,6 +33,7 @@ import type { FoliateTocItem } from 'foliate-js/view.js';
 import { FoliateReader, type FoliateReaderHandle, type SearchResultItem } from './FoliateReader';
 import { NativeReader, type NativeReaderHandle } from './NativeReader';
 import { ReaderSettingsPanel, type SettingsTabId } from './ReaderSettingsPanel';
+import { QuickReplaceModal } from './QuickReplaceModal';
 import { resolveThemePalette } from '../lib/themes';
 import { generateEpub } from '../lib/exporters';
 import { saveExportedBook, saveExportedFile } from '../lib/clientExporter';
@@ -189,6 +191,8 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
   const [dictSourceId, setDictSourceId] = useState('zdic');
   const [dictLoading, setDictLoading] = useState(false);
   const [dictResult, setDictResult] = useState<DictionaryLookupResult | null>(null);
+  const [replaceOpen, setReplaceOpen] = useState(false);
+  const [replaceInitialFind, setReplaceInitialFind] = useState('');
 
   const [engineOverride, setEngineOverride] = useState<'foliate' | 'native' | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>('typography');
@@ -290,8 +294,16 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        handleOpenQuickReplace();
+        return;
+      }
+
       if (e.key === 'Escape') {
-        if (drawer) {
+        if (replaceOpen) {
+          setReplaceOpen(false);
+        } else if (drawer) {
           setDrawer(null);
         } else {
           handleCloseReader();
@@ -314,7 +326,7 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [drawer, useFoliate, onClose]);
+  }, [drawer, replaceOpen, useFoliate, onClose]);
 
   // 打开目录抽屉时自动滚动到当前章节
   useEffect(() => {
@@ -449,7 +461,7 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
 
   // 自动阅读 / 自动翻页控制器
   useEffect(() => {
-    if (!autoReadActive || drawer || dictOpen || activeNoteEditor) return;
+    if (!autoReadActive || drawer || dictOpen || replaceOpen || activeNoteEditor) return;
     if (settings.flow === 'paginated') {
       const intervalMs = Math.max(1800, Math.round(16000 / Math.max(1, autoReadSpeed)));
       const timer = window.setInterval(() => {
@@ -470,7 +482,7 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
     };
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [autoReadActive, autoReadSpeed, settings.flow, useFoliate, drawer, dictOpen, activeNoteEditor]);
+  }, [autoReadActive, autoReadSpeed, settings.flow, useFoliate, drawer, dictOpen, replaceOpen, activeNoteEditor]);
 
   // TTS 定时关闭倒计时
   useEffect(() => {
@@ -530,6 +542,10 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
 
   useImperativeHandle(ref, () => ({
     handleBack() {
+      if (replaceOpen) {
+        setReplaceOpen(false);
+        return true;
+      }
       if (dictOpen) {
         setDictOpen(false);
         return true;
@@ -720,6 +736,20 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
       setSleepRemainingSec(null);
       onNotify('已关闭听书定时', 'info');
     }
+  };
+
+  const handleOpenQuickReplace = (initialText?: string) => {
+    const sel =
+      initialText !== undefined
+        ? initialText.trim()
+        : typeof window !== 'undefined'
+          ? window.getSelection()?.toString().trim() || ''
+          : '';
+    setReplaceInitialFind(sel.slice(0, 60));
+    setDrawer(null);
+    setActiveNoteEditor(null);
+    setDictOpen(false);
+    setReplaceOpen(true);
   };
 
   const handleOpenDictionary = (initialWord?: string) => {
@@ -1058,6 +1088,7 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
       activePurifyCount={activePurifyCount}
       removedChars={purifiedResult.removedChars}
       onOpenPurifyRules={onOpenPurifyRules}
+      onOpenQuickReplace={() => handleOpenQuickReplace()}
       ttsPrefs={ttsPrefs}
       ttsVoices={ttsVoices}
       ttsPlaying={ttsPlaying}
@@ -1206,9 +1237,18 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
           </button>
           <button
             type="button"
+            onClick={() => handleOpenQuickReplace()}
+            title="自定义一键替换 (Ctrl+H)"
+            className="rounded-xl p-1.5 transition hover:bg-black/10 sm:p-2"
+            style={replaceOpen ? { color: theme.accent, backgroundColor: `${theme.accent}18` } : undefined}
+          >
+            <Replace className="h-[18px] w-[18px]" />
+          </button>
+          <button
+            type="button"
             onClick={() => handleOpenDictionary()}
             title="查词典 / 百科"
-            className="rounded-xl p-2 transition hover:bg-black/10"
+            className="rounded-xl p-1.5 transition hover:bg-black/10 sm:p-2"
           >
             <BookOpenText className="h-[18px] w-[18px]" />
           </button>
@@ -1265,7 +1305,7 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
             type="button"
             onClick={() => setDrawer(drawer === 'search' ? null : 'search')}
             title="全文检索 (Ctrl+F)"
-            className="rounded-xl p-2 transition hover:bg-black/10"
+            className="hidden rounded-xl p-2 transition hover:bg-black/10 sm:inline-flex"
           >
             <Search className="h-[18px] w-[18px]" />
           </button>
@@ -1405,6 +1445,29 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
             </div>
           </div>
         </div>
+      )}
+
+      {/* 自定义一键替换弹窗（Portal 挂载到 body） */}
+      {replaceOpen && (
+        <QuickReplaceModal
+          book={book}
+          displayBook={displayBook}
+          currentChapterIndex={chapterIndex}
+          initialFind={replaceInitialFind}
+          purifyEnabled={purifyEnabled}
+          theme={theme}
+          onEnsurePurifyEnabled={() => onUpdateSettings({ ...settings, purifyEnabled: true })}
+          onClose={() => setReplaceOpen(false)}
+          onOpenPurifyRules={
+            onOpenPurifyRules
+              ? () => {
+                  handleCloseReader();
+                  onOpenPurifyRules();
+                }
+              : undefined
+          }
+          onNotify={onNotify}
+        />
       )}
 
       {/* 查词典 / 百科弹窗（Portal 挂载到 body） */}
@@ -1597,6 +1660,18 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
               >
                 <BookOpenText className="h-3 w-3" />
                 <span>查词</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const text = activeNoteEditor.quote.slice(0, 24);
+                  handleOpenQuickReplace(text);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] hover:bg-black/5"
+                style={{ borderColor: theme.border, color: theme.accent }}
+              >
+                <Replace className="h-3 w-3" />
+                <span>替换文字</span>
               </button>
               <button
                 type="button"
@@ -1952,6 +2027,17 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
                       {searching ? '...' : '搜索'}
                     </button>
                   </div>
+                  {searchQuery.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenQuickReplace(searchQuery)}
+                      className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition hover:bg-black/5"
+                      style={{ borderColor: theme.border, color: theme.accent, backgroundColor: theme.bg }}
+                    >
+                      <Replace className="h-3.5 w-3.5" />
+                      <span className="truncate">一键替换「{searchQuery.trim()}」</span>
+                    </button>
+                  )}
                   {searchResults.length > 0 && (
                     <div className="mt-3 space-y-2">
                       <div className="flex items-center justify-between text-xs" style={{ color: theme.muted }}>

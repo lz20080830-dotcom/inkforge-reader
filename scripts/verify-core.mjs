@@ -1470,6 +1470,169 @@ async function verifyPipeline() {
     const outV114 = execV110(process.execPath, [tsxBinV110, '--input-type=module', '-e', v114Code], { cwd: ROOT, encoding: 'utf-8' });
     assert.ok(outV114.includes('V114_ALL_OK'), `v1.1.4 专项校验失败: ${outV114}`);
     console.log('[通过] v1.1.4 漫画 amp-img 与分页防串话/APP占位图拦截/智能反义字两层门控还原/持久化下载历史校验成功！');
+
+    // 13. 校验 v1.1.5 自定义一键替换（单条/留空删除/批量/双向互换/正则/去重更新/预览命中与撤回还原）
+    const v115Code = `
+      import assert from 'node:assert/strict';
+
+      const mem = new Map();
+      globalThis.localStorage = {
+        getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+        setItem: (k, v) => mem.set(k, String(v)),
+        removeItem: (k) => mem.delete(k),
+      };
+
+      const {
+        applyQuickReplaceRule,
+        buildQuickReplaceRule,
+        deleteReplaceRule,
+        getBookCustomReplaceRules,
+        loadReplaceRules,
+        parseBatchReplaceLines,
+        previewBookReplace,
+        purifyBook,
+        resetReplaceRules,
+      } = await import('./src/lib/purify.ts');
+
+      resetReplaceRules();
+
+      const mockBook = {
+        id: 'b-replace-1',
+        title: '替换测试书',
+        author: '测试作者',
+        description: '',
+        origin: 'imported-txt',
+        totalWords: 100,
+        createdAt: 1,
+        updatedAt: 1,
+        bookmarks: [],
+        chapters: [
+          {
+            index: 0,
+            title: '第1章 主角张三登场',
+            paragraphs: [
+              '张三推开木门，看见水印词飘在空中。',
+              '张三笑着说：甲和乙是好朋友，编号007已就位。',
+            ],
+            wordCount: 50,
+          },
+          {
+            index: 1,
+            title: '第2章 再遇张三',
+            paragraphs: ['远处的张三挥了挥手。'],
+            wordCount: 12,
+          },
+        ],
+      };
+
+      // 13.1 批量行解析
+      const parsed = parseBatchReplaceLines('张三->李四\\n甲=>乙\\n丙→丁\\n戊=己\\n水印词\\n\\n');
+      assert.deepEqual(parsed, [
+        { find: '张三', replaceWith: '李四' },
+        { find: '甲', replaceWith: '乙' },
+        { find: '丙', replaceWith: '丁' },
+        { find: '戊', replaceWith: '己' },
+        { find: '水印词', replaceWith: '' },
+      ]);
+
+      // 13.2 单条预览（含标题）与生效 + 同名去重更新 + 删除撤回
+      const singleInput = {
+        find: '张三',
+        replaceWith: '赵四',
+        mode: 'text',
+        scopeBookOnly: true,
+        scopeTitle: true,
+        bookTitle: mockBook.title,
+      };
+      const pv = previewBookReplace(mockBook, singleInput, 0);
+      assert.equal(pv.valid, true);
+      assert.equal(pv.totalHits, 5, '应命中 2 个标题 + 3 处正文共 5 处');
+      assert.equal(pv.chapterHits, 2);
+      assert.equal(pv.currentChapterHits, 3);
+      assert.ok(pv.samples.length >= 1 && pv.samples[0].after.includes('赵四'));
+
+      const applied1 = applyQuickReplaceRule(singleInput);
+      assert.equal(applied1.added, 1);
+      assert.equal(applied1.updated, 0);
+      const appliedDup = applyQuickReplaceRule({ ...singleInput, replaceWith: '王五' });
+      assert.equal(appliedDup.added, 0, '同 pattern + scope 应去重更新而非新增');
+      assert.equal(appliedDup.updated, 1);
+
+      const afterSingle = purifyBook(mockBook, loadReplaceRules());
+      assert.equal(afterSingle.book.chapters[0].title, '第1章 主角王五登场');
+      assert.ok(afterSingle.book.chapters[0].paragraphs[0].includes('王五'));
+      assert.ok(afterSingle.book.chapters[1].paragraphs[0].includes('王五'));
+
+      // 其他书不得被仅本书规则影响
+      const otherBook = { ...mockBook, id: 'b-other', title: '无关书籍' };
+      const afterOther = purifyBook(otherBook, loadReplaceRules());
+      assert.ok(afterOther.book.chapters[0].paragraphs[0].includes('张三'), '仅本书规则不应影响其他书籍');
+
+      // 撤回删除后恢复原文
+      const bookCustoms = getBookCustomReplaceRules(mockBook, loadReplaceRules());
+      assert.equal(bookCustoms.length, 1);
+      deleteReplaceRule(bookCustoms[0].id);
+      const afterUndo = purifyBook(mockBook, loadReplaceRules());
+      assert.ok(afterUndo.book.chapters[0].paragraphs[0].includes('张三'), '删除规则后应即时恢复原文');
+
+      // 13.3 留空删除、双向互换、正则替换、非法正则报错、批量替换
+      const badRegex = previewBookReplace(mockBook, {
+        find: '[unclosed',
+        replaceWith: '',
+        mode: 'regex',
+        scopeBookOnly: true,
+        scopeTitle: false,
+        bookTitle: mockBook.title,
+      });
+      assert.equal(badRegex.valid, false, '非法正则应返回 valid=false');
+      assert.ok(badRegex.error);
+
+      const swapPv = previewBookReplace(mockBook, {
+        find: '甲',
+        replaceWith: '乙',
+        mode: 'swap',
+        scopeBookOnly: true,
+        scopeTitle: false,
+        bookTitle: mockBook.title,
+      });
+      assert.equal(swapPv.valid, true);
+      assert.equal(swapPv.totalHits, 2);
+      assert.ok(swapPv.samples[0].after.includes('乙和甲'));
+
+      const regexBuilt = buildQuickReplaceRule({
+        find: '编号\\\\d+',
+        replaceWith: '[已隐藏]',
+        mode: 'regex',
+        scopeBookOnly: true,
+        scopeTitle: false,
+        bookTitle: mockBook.title,
+      });
+      assert.ok(regexBuilt.rule);
+
+      const batchInput = {
+        find: '',
+        replaceWith: '',
+        batchText: '张三->李四\\n水印词',
+        mode: 'batch',
+        scopeBookOnly: true,
+        scopeTitle: false,
+        bookTitle: mockBook.title,
+      };
+      const batchPv = previewBookReplace(mockBook, batchInput, 0);
+      assert.equal(batchPv.valid, true);
+      assert.equal(batchPv.ruleCount, 2);
+      assert.equal(batchPv.totalHits, 4, '张三 3 处 + 水印词 1 处共 4 处');
+      const batchRes = applyQuickReplaceRule(batchInput);
+      assert.equal(batchRes.added, 2);
+      const afterBatch = purifyBook(mockBook, loadReplaceRules());
+      assert.equal(afterBatch.book.chapters[0].paragraphs[0], '李四推开木门，看见飘在空中。');
+
+      resetReplaceRules();
+      console.log('V115_REPLACE_OK');
+    `;
+    const outV115 = execV110(process.execPath, [tsxBinV110, '--input-type=module', '-e', v115Code], { cwd: ROOT, encoding: 'utf-8' });
+    assert.ok(outV115.includes('V115_REPLACE_OK'), `v1.1.5 自定义替换校验失败: ${outV115}`);
+    console.log('[通过] v1.1.5 自定义一键替换(单条/留空删除/批量/双向互换/正则/去重更新/实时预览与撤回)校验成功！');
   } finally {
     server.close();
   }

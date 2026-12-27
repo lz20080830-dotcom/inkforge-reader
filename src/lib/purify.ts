@@ -1767,3 +1767,380 @@ export const PURIFY_SAMPLE_TEXT = [
   '“叔叔,刀砍在身下,疼吗?”“对于鬼而言,有什么。”香奈乎却是由伸出手,大大的手抓住了鬼小小的手。（求推荐票，求收藏）',
   '本章未完，请点击下一页继续阅读！',
 ].join('\n');
+
+// ============ 自定义一键替换（单条 / 批量 / 双向互换 / 正则） ============
+
+export type QuickReplaceMode = 'text' | 'batch' | 'swap' | 'regex';
+
+export interface QuickReplaceInput {
+  find: string;
+  replaceWith: string;
+  batchText?: string;
+  mode: QuickReplaceMode;
+  scopeBookOnly: boolean;
+  scopeTitle: boolean;
+  bookTitle?: string;
+  sourceUrl?: string;
+}
+
+export interface QuickReplaceSample {
+  chapterIndex: number;
+  chapterTitle: string;
+  before: string;
+  after: string;
+}
+
+export interface QuickReplacePreview {
+  valid: boolean;
+  error?: string;
+  ruleCount: number;
+  totalHits: number;
+  chapterHits: number;
+  currentChapterHits: number;
+  samples: QuickReplaceSample[];
+}
+
+export interface QuickReplaceApplyResult {
+  rule?: ReplaceRule;
+  rules: ReplaceRule[];
+  added: number;
+  updated: number;
+  error?: string;
+}
+
+function shortLabel(raw: string, maxLen = 10): string {
+  const s = raw.replace(/\s+/g, ' ').trim();
+  if (s.length <= maxLen) return s;
+  return `${s.slice(0, maxLen)}…`;
+}
+
+export function parseBatchReplaceLines(raw: string): Array<{ find: string; replaceWith: string }> {
+  if (!raw) return [];
+  const seps = ['->', '=>', '→', '='];
+  const ordered = new Map<string, string>();
+  const lines = raw.replace(/\r\n?/g, '\n').split('\n');
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    let bestIdx = -1;
+    let bestSep = '';
+    for (const sep of seps) {
+      const idx = line.indexOf(sep);
+      if (idx > 0 && (bestIdx < 0 || idx < bestIdx)) {
+        bestIdx = idx;
+        bestSep = sep;
+      }
+    }
+
+    if (bestIdx > 0) {
+      const find = line.slice(0, bestIdx).trim();
+      const replaceWith = line.slice(bestIdx + bestSep.length).trim();
+      if (!find) continue;
+      ordered.set(find, replaceWith);
+    } else {
+      ordered.set(line, '');
+    }
+  }
+
+  return Array.from(ordered.entries()).map(([find, replaceWith]) => ({ find, replaceWith }));
+}
+
+export function buildQuickReplaceRule(
+  input: QuickReplaceInput,
+  existingId?: string,
+  suffix = ''
+): { rule?: ReplaceRule; error?: string } {
+  const scope = input.scopeBookOnly ? (input.bookTitle || '').trim() : '';
+  const id =
+    existingId ||
+    `custom-replace-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}${suffix}`;
+
+  if (input.mode === 'swap') {
+    let pattern = '';
+    if (/(?:<->|↔|⇄|=)/.test(input.find)) {
+      pattern = input.find.trim();
+    } else {
+      const a = input.find.trim();
+      const b = input.replaceWith.trim();
+      if (!a || !b) return { error: '双向互换需同时填写词 A 和词 B' };
+      if (a === b) return { error: '双向互换的两个词语不能相同' };
+      pattern = `${a}=${b}`;
+    }
+    const err = validateReplacePattern(pattern, false, true);
+    if (err) return { error: err };
+    return {
+      rule: {
+        id,
+        name: `自定义互换：${shortLabel(pattern.replace(/=/g, '↔'), 16)}`,
+        group: '自定义替换',
+        pattern,
+        replacement: '',
+        isEnabled: true,
+        isRegex: false,
+        isSwap: true,
+        scope,
+        scopeTitle: Boolean(input.scopeTitle),
+        scopeContent: true,
+        builtin: false,
+      },
+    };
+  }
+
+  if (input.mode === 'regex') {
+    if (!input.find) return { error: '请输入正则表达式' };
+    const err = validateReplacePattern(input.find, true, false);
+    if (err) return { error: err };
+    return {
+      rule: {
+        id,
+        name: `自定义正则：${shortLabel(input.find)}`,
+        group: '自定义替换',
+        pattern: input.find,
+        replacement: input.replaceWith ?? '',
+        isEnabled: true,
+        isRegex: true,
+        isSwap: false,
+        scope,
+        scopeTitle: Boolean(input.scopeTitle),
+        scopeContent: true,
+        builtin: false,
+      },
+    };
+  }
+
+  // 普通单条文本替换（留空即删除）
+  if (input.find.length === 0) {
+    return { error: '请输入要替换的原文字或词语' };
+  }
+  const rep = input.replaceWith ?? '';
+  return {
+    rule: {
+      id,
+      name: rep
+        ? `自定义替换：${shortLabel(input.find)} → ${shortLabel(rep)}`
+        : `自定义删除：${shortLabel(input.find)}`,
+      group: '自定义替换',
+      pattern: input.find,
+      replacement: rep,
+      isEnabled: true,
+      isRegex: false,
+      isSwap: false,
+      scope,
+      scopeTitle: Boolean(input.scopeTitle),
+      scopeContent: true,
+      builtin: false,
+    },
+  };
+}
+
+export function buildBatchQuickReplaceRules(
+  input: QuickReplaceInput
+): { rules: ReplaceRule[]; error?: string } {
+  const pairs = parseBatchReplaceLines(input.batchText || '');
+  if (pairs.length === 0) {
+    return {
+      rules: [],
+      error: '请至少输入一行替换规则（格式：原词=新词 或 原词->新词，只写原词表示删除）',
+    };
+  }
+  const rules: ReplaceRule[] = [];
+  for (let i = 0; i < pairs.length; i++) {
+    const built = buildQuickReplaceRule(
+      { ...input, mode: 'text', find: pairs[i].find, replaceWith: pairs[i].replaceWith },
+      undefined,
+      `-${i}`
+    );
+    if (built.error || !built.rule) {
+      return { rules: [], error: built.error || '批量规则格式无效' };
+    }
+    rules.push(built.rule);
+  }
+  return { rules };
+}
+
+export function applyQuickReplaceRule(
+  input: QuickReplaceInput,
+  existingId?: string
+): QuickReplaceApplyResult {
+  if (input.mode === 'batch') {
+    const built = buildBatchQuickReplaceRules(input);
+    if (built.error || built.rules.length === 0) {
+      return { rules: [], added: 0, updated: 0, error: built.error || '无有效批量规则' };
+    }
+    const existing = loadReplaceRules();
+    const prepared = built.rules.map((r) => {
+      const dup = existing.find(
+        (item) =>
+          !item.builtin &&
+          item.pattern === r.pattern &&
+          item.isRegex === r.isRegex &&
+          Boolean(item.isSwap) === Boolean(r.isSwap) &&
+          item.scope === r.scope
+      );
+      return dup ? { ...r, id: dup.id, order: dup.order } : r;
+    });
+    const merged = importReplaceRulesBulk(prepared);
+    return {
+      rule: prepared[0],
+      rules: prepared,
+      added: merged.added,
+      updated: merged.updated,
+    };
+  }
+
+  const built = buildQuickReplaceRule(input, existingId);
+  if (built.error || !built.rule) {
+    return { rules: [], added: 0, updated: 0, error: built.error || '规则无效' };
+  }
+
+  const candidate = built.rule;
+  if (existingId) {
+    upsertReplaceRule(candidate);
+    return { rule: candidate, rules: [candidate], added: 0, updated: 1 };
+  }
+
+  const existing = loadReplaceRules();
+  const dup = existing.find(
+    (item) =>
+      !item.builtin &&
+      item.pattern === candidate.pattern &&
+      item.isRegex === candidate.isRegex &&
+      Boolean(item.isSwap) === Boolean(candidate.isSwap) &&
+      item.scope === candidate.scope
+  );
+  if (dup) {
+    const updatedRule: ReplaceRule = { ...candidate, id: dup.id, order: dup.order };
+    upsertReplaceRule(updatedRule);
+    return { rule: updatedRule, rules: [updatedRule], added: 0, updated: 1 };
+  }
+
+  upsertReplaceRule(candidate);
+  return { rule: candidate, rules: [candidate], added: 1, updated: 0 };
+}
+
+function makeDiffSnippet(orig: string, next: string): { before: string; after: string } {
+  const maxTotal = 56;
+  if (orig.length <= maxTotal && next.length <= maxTotal) {
+    return { before: orig, after: next };
+  }
+  let diffIdx = 0;
+  const minLen = Math.min(orig.length, next.length);
+  while (diffIdx < minLen && orig[diffIdx] === next[diffIdx]) {
+    diffIdx++;
+  }
+  const start = Math.max(0, diffIdx - 18);
+  const origEnd = Math.min(orig.length, start + maxTotal);
+  const nextEnd = Math.min(next.length, start + maxTotal);
+  const prefix = start > 0 ? '…' : '';
+  return {
+    before: `${prefix}${orig.slice(start, origEnd)}${origEnd < orig.length ? '…' : ''}`,
+    after: `${prefix}${next.slice(start, nextEnd)}${nextEnd < next.length ? '…' : ''}`,
+  };
+}
+
+export function previewBookReplace(
+  book: BookRecord,
+  input: QuickReplaceInput,
+  currentChapterIndex = 0
+): QuickReplacePreview {
+  const candidateRules =
+    input.mode === 'batch'
+      ? buildBatchQuickReplaceRules(input)
+      : (() => {
+          const single = buildQuickReplaceRule(input);
+          return single.rule ? { rules: [single.rule], error: undefined } : { rules: [], error: single.error };
+        })();
+
+  if (candidateRules.error || candidateRules.rules.length === 0) {
+    return {
+      valid: false,
+      error: candidateRules.error || '请输入有效替换内容',
+      ruleCount: 0,
+      totalHits: 0,
+      chapterHits: 0,
+      currentChapterHits: 0,
+      samples: [],
+    };
+  }
+
+  const rules = candidateRules.rules;
+  const ctx: PurifyContext = { bookTitle: book.title, sourceUrl: book.sourceUrl };
+  let totalHits = 0;
+  let chapterHits = 0;
+  let currentChapterHits = 0;
+  const currentSamples: QuickReplaceSample[] = [];
+  const otherSamples: QuickReplaceSample[] = [];
+  const maxSamples = 3;
+
+  for (let chIdx = 0; chIdx < book.chapters.length; chIdx++) {
+    const ch = book.chapters[chIdx];
+    let chHitCount = 0;
+
+    if (input.scopeTitle && ch.title) {
+      const tRes = purifyTextWithStats(ch.title, rules, ctx, 'title');
+      const count = tRes.matchedRules.reduce((sum, h) => sum + h.hits, 0);
+      if (count > 0 && tRes.text !== ch.title) {
+        chHitCount += count;
+        const snippet = makeDiffSnippet(ch.title, tRes.text);
+        const sample = { chapterIndex: chIdx, chapterTitle: ch.title, ...snippet };
+        if (chIdx === currentChapterIndex && currentSamples.length < maxSamples) {
+          currentSamples.push(sample);
+        } else if (otherSamples.length < maxSamples) {
+          otherSamples.push(sample);
+        }
+      }
+    }
+
+    const paras = ch.paragraphs || [];
+    for (let pIdx = 0; pIdx < paras.length; pIdx++) {
+      const p = paras[pIdx];
+      if (!p) continue;
+      const pRes = purifyTextWithStats(p, rules, ctx, 'content');
+      const count = pRes.matchedRules.reduce((sum, h) => sum + h.hits, 0);
+      if (count > 0) {
+        chHitCount += count;
+        const needSample =
+          (chIdx === currentChapterIndex && currentSamples.length < maxSamples) ||
+          (chIdx !== currentChapterIndex && currentSamples.length + otherSamples.length < maxSamples);
+        if (needSample && pRes.text !== p) {
+          const snippet = makeDiffSnippet(p, pRes.text);
+          const sample = { chapterIndex: chIdx, chapterTitle: ch.title, ...snippet };
+          if (chIdx === currentChapterIndex) currentSamples.push(sample);
+          else otherSamples.push(sample);
+        }
+      }
+    }
+
+    if (chHitCount > 0) {
+      totalHits += chHitCount;
+      chapterHits++;
+      if (chIdx === currentChapterIndex) {
+        currentChapterHits = chHitCount;
+      }
+    }
+  }
+
+  return {
+    valid: true,
+    ruleCount: rules.length,
+    totalHits,
+    chapterHits,
+    currentChapterHits,
+    samples: [...currentSamples, ...otherSamples].slice(0, maxSamples),
+  };
+}
+
+export function getBookCustomReplaceRules(book: BookRecord, allRules?: ReplaceRule[]): ReplaceRule[] {
+  const list = allRules ?? loadReplaceRules();
+  const ctx: PurifyContext = { bookTitle: book.title, sourceUrl: book.sourceUrl };
+  return list
+    .filter((r) => !r.builtin && (!r.scope.trim() || matchesScope(r.scope, ctx)))
+    .sort((a, b) => {
+      const aPri = a.group === '自定义替换' || a.group === '一键替换' ? 1 : 0;
+      const bPri = b.group === '自定义替换' || b.group === '一键替换' ? 1 : 0;
+      if (aPri !== bPri) return bPri - aPri;
+      return (b.order ?? 0) - (a.order ?? 0);
+    });
+}

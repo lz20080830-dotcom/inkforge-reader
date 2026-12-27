@@ -9,6 +9,7 @@ import {
   FileUp,
   Pencil,
   Plus,
+  Replace,
   RotateCcw,
   Save,
   Search,
@@ -19,6 +20,7 @@ import {
 import {
   PURIFY_SAMPLE_TEXT,
   PURIFY_SAMPLE_TITLE,
+  applyQuickReplaceRule,
   deleteReplaceRule,
   detectChapterAntonymPoison,
   exportReplaceRulesToLegadoJson,
@@ -89,6 +91,12 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
     const [testText, setTestText] = useState(PURIFY_SAMPLE_TEXT);
     const [testScope, setTestScope] = useState('');
 
+    // 快捷自定义替换卡片状态
+    const [quickFind, setQuickFind] = useState('');
+    const [quickRep, setQuickRep] = useState('');
+    const [quickScope, setQuickScope] = useState('');
+    const [quickMode, setQuickMode] = useState<'text' | 'swap'>('text');
+
     // 新增/编辑弹窗状态
     const [editorOpen, setEditorOpen] = useState(false);
     const [isCreating, setIsCreating] = useState(false);
@@ -122,7 +130,7 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
     const enabledCount = useMemo(() => rules.filter((r) => r.isEnabled).length, [rules]);
 
     const groups = useMemo(() => {
-      const set = new Set<string>(['错字与反义词还原', '错乱与乱码', '导航与分页', '广告与水印', '排版与标题']);
+      const set = new Set<string>(['自定义替换', '错字与反义词还原', '错乱与乱码', '导航与分页', '广告与水印', '排版与标题']);
       for (const r of rules) {
         if (r.group && r.group.trim()) set.add(r.group.trim());
       }
@@ -423,6 +431,92 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
             </button>
           </div>
         </div>
+
+        {/* 自定义一键替换快捷卡片 */}
+        <section className="rounded-2xl border border-paper-line bg-paper-card p-4 shadow-card">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-brand">
+              <Replace className="h-4 w-4 text-seal" />
+              <span className="font-serif">自定义一键替换</span>
+            </div>
+            <div className="inline-flex overflow-hidden rounded-lg border border-paper-line bg-paper-soft/70 p-0.5 text-[11px]">
+              {(
+                [
+                  { id: 'text', label: '普通替换' },
+                  { id: 'swap', label: '双向互换' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setQuickMode(opt.id)}
+                  className={`rounded-md px-2.5 py-1 font-medium transition ${
+                    quickMode === opt.id
+                      ? 'bg-brand text-paper shadow-sm'
+                      : 'text-ink-600 hover:text-brand'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_140px_auto]">
+            <input
+              type="text"
+              value={quickFind}
+              onChange={(e) => setQuickFind(e.target.value)}
+              placeholder={quickMode === 'swap' ? '词 A（如：大）' : '原文字/词（必填）'}
+              className="w-full rounded-xl border border-paper-line bg-paper/70 px-3 py-2 text-xs text-ink-900 outline-none focus:border-brand"
+            />
+            <input
+              type="text"
+              value={quickRep}
+              onChange={(e) => setQuickRep(e.target.value)}
+              placeholder={quickMode === 'swap' ? '词 B（如：小）' : '替换为（留空即删除）'}
+              className="w-full rounded-xl border border-paper-line bg-paper/70 px-3 py-2 text-xs text-ink-900 outline-none focus:border-brand"
+            />
+            <input
+              type="text"
+              value={quickScope}
+              onChange={(e) => setQuickScope(e.target.value)}
+              placeholder="书名范围(可留空)"
+              className="w-full rounded-xl border border-paper-line bg-paper/70 px-3 py-2 text-xs text-ink-900 outline-none focus:border-brand"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const res = applyQuickReplaceRule({
+                  find: quickFind,
+                  replaceWith: quickRep,
+                  mode: quickMode,
+                  scopeBookOnly: Boolean(quickScope.trim()),
+                  scopeTitle: false,
+                  bookTitle: quickScope.trim(),
+                });
+                if (res.error) {
+                  onNotify(res.error, 'error');
+                  return;
+                }
+                if (!purifyEnabled) onTogglePurifyEnabled(true);
+                setQuickFind('');
+                setQuickRep('');
+                onNotify(
+                  res.updated > 0 ? '已更新同名自定义替换规则' : '已添加自定义替换规则并即时生效',
+                  'success'
+                );
+              }}
+              className="inline-flex shrink-0 items-center justify-center gap-1 rounded-xl bg-seal px-4 py-2 text-xs font-medium text-white shadow-sm transition hover:bg-seal-hover"
+            >
+              <Replace className="h-3.5 w-3.5" />
+              <span>一键替换</span>
+            </button>
+          </div>
+          <p className="mt-2 text-[11px] text-ink-400">
+            无需填写正则即可添加自定义词组替换；留空目标词即删除原词，也可在阅读器顶栏点替换图标边看边预览。
+          </p>
+        </section>
 
         {/* 实时净化测试台 */}
         <section className="overflow-hidden rounded-2xl border border-paper-line bg-paper-card shadow-card">

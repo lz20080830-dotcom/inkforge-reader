@@ -1,6 +1,6 @@
 [package]
 name = "inkforge-reader"
-version = "1.1.4"
+version = "1.1.5"
 description = "墨铸阅读 InkForge Reader - Cross-platform Web Novel Exporter & Ebook Reader"
 authors = ["InkForge"]
 edition = "2021"

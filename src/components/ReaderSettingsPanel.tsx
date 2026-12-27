@@ -53,6 +53,7 @@ interface ReaderSettingsPanelProps {
   activePurifyCount: number;
   removedChars: number;
   onOpenPurifyRules?: () => void;
+  onOpenQuickReplace?: () => void;
   // TTS 与自动阅读控制
   ttsPrefs: TtsPrefs;
   ttsVoices: TtsVoiceOption[];
@@ -93,6 +94,7 @@ export function ReaderSettingsPanel({
   activePurifyCount,
   removedChars,
   onOpenPurifyRules,
+  onOpenQuickReplace,
   ttsPrefs,
   ttsVoices,
   ttsPlaying,
@@ -488,7 +490,17 @@ export function ReaderSettingsPanel({
                     : '已暂停，显示原文'}
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex shrink-0 items-center gap-1.5">
+                {onOpenQuickReplace && (
+                  <button
+                    type="button"
+                    onClick={onOpenQuickReplace}
+                    className="rounded-lg border px-2 py-1 text-[10px] font-medium hover:bg-black/5"
+                    style={{ borderColor: theme.border, color: theme.accent, backgroundColor: theme.surface }}
+                  >
+                    自定义替换
+                  </button>
+                )}
                 {onOpenPurifyRules && (
                   <button
                     type="button"
