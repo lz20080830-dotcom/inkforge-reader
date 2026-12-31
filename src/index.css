@@ -16,11 +16,27 @@
     margin: 0;
     padding: 0;
     background:
-      radial-gradient(1200px 600px at 85% -10%, rgba(255, 252, 245, 0.9), transparent 60%),
-      radial-gradient(900px 500px at 10% 100%, rgba(235, 226, 209, 0.45), transparent 65%),
+      radial-gradient(1200px 600px at 85% -10%, rgba(255, 252, 245, 0.92), transparent 60%),
+      radial-gradient(900px 500px at 10% 100%, rgba(235, 226, 209, 0.4), transparent 65%),
       #faf7f1;
     color: #1c1f26;
+    overflow-wrap: break-word;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  :where(button, a, input, select, textarea):focus-visible {
+    outline: 2px solid rgba(194, 69, 49, 0.45);
+    outline-offset: 2px;
   }
 }
 
@@ -30,6 +46,19 @@
 
 .safe-bottom {
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+main {
+  scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
 }
 
 .scrollbar-thin::-webkit-scrollbar {

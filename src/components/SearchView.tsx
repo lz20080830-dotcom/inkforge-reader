@@ -174,29 +174,32 @@ export const SearchView = forwardRef<SearchViewHandle, SearchViewProps>(function
   const pct = totalDisplay > 0 ? Math.min(100, Math.round((searchState.done / totalDisplay) * 100)) : 0;
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-5 md:px-9 md:py-8">
-      <div>
-        <h1 className="font-serif text-2xl font-bold tracking-wide text-brand md:text-[28px]">
-          聚合搜书
-        </h1>
-        <p className="mt-1 text-xs text-ink-500 md:text-sm">
-          自动连续后台搜索 · 当前可用{' '}
-          <span className="font-mono font-semibold text-brand">{counts.all}</span> 个可搜书源
-          （小说 {counts.novel} · 漫画 {counts.comic}）· 离开页面不中断
-        </p>
+    <div className="mx-auto max-w-4xl px-4 py-5 md:px-9 md:py-7">
+      <div className="flex items-baseline justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="font-serif text-xl font-bold tracking-wide text-brand md:text-[26px]">
+            聚合搜书
+          </h1>
+          <p className="mt-0.5 text-xs text-ink-400">
+            {counts.all} 个可搜书源 · 后台连续搜索
+          </p>
+        </div>
       </div>
 
-      {/* 搜索栏卡片 */}
-      <section className="mt-5 rounded-2xl border border-paper-line bg-paper-card p-4 shadow-soft md:p-5">
-        <div className="flex flex-col gap-2.5 sm:flex-row">
+      {/* 极简搜索卡片 */}
+      <section className="mt-4 rounded-2xl border border-paper-line/90 bg-paper-card p-3.5 shadow-card sm:p-4">
+        <div className="flex flex-col gap-2 sm:flex-row">
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" />
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400"
+            />
             <input
               type="text"
               value={searchState.keyword}
               onChange={(e) => setSearchDraftKeyword(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && triggerSearch(searchState.keyword)}
-              placeholder="输入书名、漫画名或作者（如：诡秘之主、凡人修仙传）..."
+              placeholder="输入书名、漫画名或作者..."
               className="w-full rounded-xl border border-paper-line bg-paper/75 py-2.5 pl-10 pr-3 text-sm text-ink-900 outline-none transition placeholder:text-ink-400 focus:border-brand/60 focus:bg-paper-card focus:ring-2 focus:ring-brand/10"
             />
           </div>
@@ -204,10 +207,10 @@ export const SearchView = forwardRef<SearchViewHandle, SearchViewProps>(function
             <button
               type="button"
               onClick={() => triggerSearch(searchState.keyword)}
-              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-brand px-5 py-2.5 text-sm font-medium text-paper shadow-sm transition hover:bg-brand-hover"
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-brand px-5 py-2.5 text-sm font-medium text-paper shadow-sm transition hover:bg-brand-hover"
             >
-              <Sparkles className="h-4 w-4" />
-              <span>开始搜书</span>
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              <span>搜书</span>
             </button>
           ) : (
             <div className="flex shrink-0 items-center gap-2">
@@ -231,23 +234,23 @@ export const SearchView = forwardRef<SearchViewHandle, SearchViewProps>(function
           )}
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="inline-flex overflow-hidden rounded-lg border border-paper-line bg-paper-soft/70 p-0.5 text-[11px]">
+        <div className="mt-3 flex items-center justify-between gap-2 text-xs">
+          <div className="inline-flex overflow-hidden rounded-xl border border-paper-line/80 bg-paper-soft/55 p-0.5 text-[11px]">
             {(
               [
-                { id: 'all', label: `全部 (${counts.all})` },
-                { id: 'novel', label: `小说 (${counts.novel})` },
-                { id: 'comic', label: `漫画 (${counts.comic})` },
+                { id: 'all', label: '全部' },
+                { id: 'novel', label: '小说' },
+                { id: 'comic', label: '漫画' },
               ] as const
             ).map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 onClick={() => setSearchFilter(opt.id)}
-                className={`rounded-md px-2.5 py-1 font-medium transition ${
+                className={`rounded-lg px-2.5 py-1 font-medium transition ${
                   searchState.filter === opt.id
-                    ? 'bg-brand text-paper shadow-sm'
-                    : 'text-ink-600 hover:text-brand'
+                    ? 'bg-paper-card text-brand shadow-sm ring-1 ring-paper-line/80'
+                    : 'text-ink-500 hover:text-brand'
                 }`}
               >
                 {opt.label}
@@ -258,13 +261,11 @@ export const SearchView = forwardRef<SearchViewHandle, SearchViewProps>(function
           <button
             type="button"
             onClick={() => setShowSpeedSettings((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-ink-600 transition hover:bg-paper-soft hover:text-brand"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium text-ink-500 transition hover:bg-paper-soft hover:text-brand"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
             <span>
-              {settings.searchAutoContinue ? '自动连续搜全部源' : `手动分批(${MANUAL_SEARCH_BATCH_SIZE}源)`}
-              {' · '}
-              {settings.searchConcurrency}线程 · {settings.searchDelayMs}ms
+              {settings.searchConcurrency}线程 · {settings.searchAutoContinue ? '连续' : '分批'}
             </span>
             {showSpeedSettings ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           </button>
@@ -443,10 +444,10 @@ export const SearchView = forwardRef<SearchViewHandle, SearchViewProps>(function
             return (
               <article
                 key={book.key}
-                className="rounded-2xl border border-paper-line bg-paper-card p-4 shadow-card transition hover:border-brand/35"
+                className="rounded-2xl border border-paper-line/90 bg-paper-card p-3.5 shadow-card transition hover:border-brand/30 sm:p-4"
               >
-                <div className="flex gap-3.5 sm:gap-4">
-                  <div className="w-16 shrink-0 sm:w-[74px]">
+                <div className="flex gap-3.5">
+                  <div className="w-14 shrink-0 sm:w-16">
                     <BookCover
                       book={{ title: book.name, author: book.author, coverDataUrl: book.coverUrl }}
                       hideBrandMark
@@ -454,81 +455,74 @@ export const SearchView = forwardRef<SearchViewHandle, SearchViewProps>(function
                     />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="truncate font-serif text-base font-bold text-brand sm:text-lg">
-                            {book.name}
-                          </h3>
-                          <span
-                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                              book.kind === 'comic'
-                                ? 'bg-seal-soft text-seal'
-                                : 'bg-brand-soft text-brand'
-                            }`}
-                          >
-                            {book.kind === 'comic' ? '漫画' : '小说'}
-                          </span>
-                          <span className="rounded-full bg-jade-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-jade">
-                            {book.sources.length} 个书源
-                          </span>
-                          {isDownloaded && (
-                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                              已下载
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-1 text-xs text-ink-500">
-                          作者：{book.author || '佚名'}
-                          {book.lastChapter ? ` · 最新：${book.lastChapter}` : ''}
-                        </div>
-                      </div>
-
-                      <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:shrink-0">
-                        {book.sources.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => toggleExpand(book.key)}
-                            className="inline-flex items-center gap-1 rounded-xl border border-paper-deep bg-paper-card px-2.5 py-1.5 text-xs font-medium text-ink-700 transition hover:bg-paper-soft"
-                          >
-                            <span>{expanded ? '收起' : `书源 (${book.sources.length})`}</span>
-                            {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleEnqueueHit(primary)}
-                          className="inline-flex items-center gap-1 rounded-xl border border-brand/30 bg-brand-soft px-2.5 py-1.5 text-xs font-medium text-brand transition hover:bg-brand hover:text-paper"
-                          title="不离开搜书页，直接加入后台下载队列"
-                        >
-                          <ListPlus className="h-3.5 w-3.5" />
-                          <span>排队下载</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onPickSource(primary)}
-                          className="inline-flex items-center gap-1 rounded-xl bg-seal px-3 py-1.5 text-xs font-medium text-white shadow-sm transition hover:bg-seal-hover"
-                        >
-                          <Compass className="h-3.5 w-3.5" />
-                          <span>解析抓取</span>
-                        </button>
-                      </div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="truncate font-serif text-[15px] font-bold text-brand sm:text-base">
+                        {book.name}
+                      </h3>
+                      {book.kind === 'comic' && (
+                        <span className="shrink-0 rounded bg-seal-soft px-1.5 py-0.5 text-[10px] font-semibold text-seal">
+                          漫画
+                        </span>
+                      )}
+                      {isDownloaded && (
+                        <span className="shrink-0 rounded-full bg-jade-soft px-2 py-0.5 text-[10px] font-medium text-jade">
+                          已下载
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 truncate text-xs text-ink-500">
+                      {book.author || '佚名'}
+                      {book.lastChapter ? ` · ${book.lastChapter}` : ''}
                     </div>
 
                     {book.intro && (
-                      <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-ink-600">
+                      <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-ink-500">
                         {book.intro}
                       </p>
                     )}
 
-                    <div className="mt-2 text-[11px] text-ink-400">
-                      首选源：{primary.ruleName}
-                      {book.sources.length > 1 && !expanded && (
-                        <span className="ml-2">
-                          另有 {book.sources.slice(1, 3).map((s) => s.ruleName).join('、')}
-                          {book.sources.length > 3 ? ' 等' : ''}
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-paper-line/60 pt-2.5">
+                      {book.sources.length > 1 ? (
+                        <button
+                          type="button"
+                          onClick={() => toggleExpand(book.key)}
+                          className="inline-flex min-w-0 items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] font-medium text-ink-500 transition hover:bg-paper-soft hover:text-brand"
+                        >
+                          <span className="truncate">{primary.ruleName}</span>
+                          <span className="shrink-0 font-mono text-seal">
+                            · {book.sources.length} 源
+                          </span>
+                          {expanded ? (
+                            <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                          )}
+                        </button>
+                      ) : (
+                        <span className="truncate text-[11px] text-ink-400">
+                          {primary.ruleName}
                         </span>
                       )}
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleEnqueueHit(primary)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-paper-line bg-paper-card px-2.5 py-1.5 text-xs font-medium text-ink-700 transition hover:border-brand/40 hover:text-brand"
+                          title="不离开搜书页，直接加入后台下载队列"
+                        >
+                          <ListPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>排队</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onPickSource(primary)}
+                          className="inline-flex items-center gap-1 rounded-xl bg-brand px-3 py-1.5 text-xs font-medium text-paper shadow-sm transition hover:bg-brand-hover"
+                        >
+                          <Compass className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>抓取</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>

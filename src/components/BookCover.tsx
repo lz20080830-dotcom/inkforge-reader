@@ -21,9 +21,10 @@ interface BookCoverProps {
   book: Pick<BookRecord, 'title' | 'author' | 'coverDataUrl'>;
   className?: string;
   hideBrandMark?: boolean;
+  compact?: boolean;
 }
 
-export function BookCover({ book, className = '', hideBrandMark = false }: BookCoverProps) {
+export function BookCover({ book, className = '', hideBrandMark = false, compact = false }: BookCoverProps) {
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
@@ -54,6 +55,19 @@ export function BookCover({ book, className = '', hideBrandMark = false }: BookC
   const palette = PALETTES[hashString(book.title) % PALETTES.length];
   const shortTitle = book.title.slice(0, 14);
   const sealChar = book.title.trim().slice(0, 1) || '墨';
+
+  if (compact) {
+    return (
+      <div
+        className={`relative flex items-center justify-center overflow-hidden rounded-[5px] rounded-l-[2px] bg-gradient-to-br ${palette.bg} px-1.5 py-1 text-center text-[#f6f1e6] shadow-book select-none ${className}`}
+      >
+        <div className="pointer-events-none absolute inset-y-0 left-0 w-1.5 bg-gradient-to-r from-black/45 to-transparent" />
+        <span className="relative z-10 line-clamp-2 pl-0.5 font-serif text-[10px] font-bold leading-tight tracking-tight">
+          {book.title.slice(0, 6)}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div

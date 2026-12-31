@@ -10,6 +10,7 @@ import {
   FileUp,
   Globe,
   Loader2,
+  MoreHorizontal,
   Plus,
   RotateCcw,
   Save,
@@ -117,12 +118,30 @@ export const RulesView = forwardRef<RulesViewHandle, RulesViewProps>(function Ru
   const [importText, setImportText] = useState('');
   const [importUrl, setImportUrl] = useState('');
   const [importing, setImporting] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => subscribeRulesChange(() => setRulesVersion((v) => v + 1)), []);
 
+  useEffect(() => {
+    const close = () => setMoreMenuOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
   useImperativeHandle(ref, () => ({
     handleBack() {
+      if (moreMenuOpen) {
+        setMoreMenuOpen(false);
+        return true;
+      }
       if (subTab === 'purify' && purifyPanelRef.current?.handleBack()) {
         return true;
       }
@@ -413,75 +432,49 @@ export const RulesView = forwardRef<RulesViewHandle, RulesViewProps>(function Ru
   };
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-5 md:px-9 md:py-8">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="font-serif text-2xl font-bold tracking-wide text-brand md:text-[28px]">
+    <div className="mx-auto max-w-5xl px-4 py-5 md:px-9 md:py-7">
+      {/* 极简页头：标题 + 书源/净化双标签切换 */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="font-serif text-xl font-bold tracking-wide text-brand md:text-[26px]">
             规则管理
           </h1>
-          <p className="mt-1 text-xs text-ink-500 md:text-sm">
+          <p className="mt-0.5 text-xs text-ink-400">
             {subTab === 'sources' ? (
               <>
-                已加载 <span className="font-mono font-semibold text-brand">{stats.total}</span> 条书源
-                （核心 {stats.core} · 社区 {stats.community} · 漫画 {stats.comic} · 自定义 {stats.custom}），支持小说与漫画源
+                {stats.total} 条书源（核心 {stats.core} · 漫画 {stats.comic} · 自定义 {stats.custom}）
               </>
             ) : (
               <>
-                已配置 <span className="font-mono font-semibold text-brand">{purifyCount}</span> 条替换净化规则 · 自动去除无意义广告、导航残渣与错乱乱码
+                {purifyCount} 条替换净化规则 · 兼容 Legado 格式
               </>
             )}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl border border-paper-line bg-paper-card p-1 text-xs shadow-card">
-            <button
-              type="button"
-              onClick={() => setSubTab('sources')}
-              className={`rounded-lg px-3.5 py-1.5 font-medium transition ${
-                subTab === 'sources' ? 'bg-brand text-paper shadow-sm' : 'text-ink-600 hover:text-brand'
-              }`}
-            >
-              书源规则 ({stats.total})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('purify')}
-              className={`rounded-lg px-3.5 py-1.5 font-medium transition ${
-                subTab === 'purify' ? 'bg-seal text-white shadow-sm' : 'text-ink-600 hover:text-seal'
-              }`}
-            >
-              净化规则 ({purifyCount})
-            </button>
-          </div>
-          {subTab === 'sources' && (
-            <>
-              <button
-                type="button"
-                onClick={handleOpenNewRule}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-brand px-3.5 py-2 text-xs font-medium text-paper shadow-sm transition hover:bg-brand-hover"
-              >
-                <Plus className="h-4 w-4" />
-                <span>新增规则</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setImportOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-seal px-3.5 py-2 text-xs font-medium text-white shadow-sm transition hover:bg-seal-hover"
-              >
-                <FileUp className="h-3.5 w-3.5" />
-                <span>导入书源</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleResetAll}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-paper-deep bg-paper-card px-3 py-2 text-xs font-medium text-ink-700 transition hover:bg-paper-soft"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>恢复默认</span>
-              </button>
-            </>
-          )}
+        <div className="inline-flex shrink-0 rounded-xl border border-paper-line/85 bg-paper-soft/55 p-0.5 text-xs">
+          <button
+            type="button"
+            onClick={() => setSubTab('sources')}
+            className={`rounded-lg px-3.5 py-1.5 font-medium transition ${
+              subTab === 'sources'
+                ? 'bg-paper-card text-brand shadow-sm ring-1 ring-paper-line/80'
+                : 'text-ink-500 hover:text-brand'
+            }`}
+          >
+            书源规则 ({stats.total})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('purify')}
+            className={`rounded-lg px-3.5 py-1.5 font-medium transition ${
+              subTab === 'purify'
+                ? 'bg-paper-card text-seal shadow-sm ring-1 ring-paper-line/80'
+                : 'text-ink-500 hover:text-seal'
+            }`}
+          >
+            净化规则 ({purifyCount})
+          </button>
         </div>
       </div>
 
@@ -495,98 +488,149 @@ export const RulesView = forwardRef<RulesViewHandle, RulesViewProps>(function Ru
       ) : (
         <>
 
-      {/* 搜索与分组筛选 */}
-      <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative flex-1 sm:max-w-md">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜索书源名称或域名（万条秒筛）..."
-            className="w-full rounded-xl border border-paper-line bg-paper-card py-2 pl-10 pr-3 text-sm text-ink-900 outline-none transition placeholder:text-ink-400 focus:border-brand/60 focus:ring-2 focus:ring-brand/10"
-          />
+      {/* 搜索、分组筛选与精简操作栏 */}
+      <div className="mt-4 flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center lg:flex-1">
+          <div className="relative sm:w-64">
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400"
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="搜索书源名称或域名..."
+              className="w-full rounded-xl border border-paper-line/90 bg-paper-card py-2 pl-9 pr-3 text-xs text-ink-900 outline-none transition placeholder:text-ink-400 focus:border-brand/50 focus:ring-2 focus:ring-brand/10 sm:text-sm"
+            />
+          </div>
+
+          <div className="no-scrollbar flex items-center gap-1 overflow-x-auto pb-0.5">
+            <div className="inline-flex shrink-0 rounded-xl border border-paper-line/80 bg-paper-soft/55 p-0.5 text-xs">
+              {(
+                [
+                  { id: 'all', label: `全部` },
+                  { id: 'core', label: `核心` },
+                  { id: 'comic', label: `漫画` },
+                  { id: 'custom', label: `自定义` },
+                ] as const
+              ).map((item) => {
+                const active = filterScope === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setFilterScope(item.id)}
+                    className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                      active
+                        ? 'bg-paper-card text-brand shadow-sm ring-1 ring-paper-line/80'
+                        : 'text-ink-500 hover:text-brand'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
-        <div className="flex items-center gap-1.5 text-xs">
-          {(
-            [
-              { id: 'all', label: `全部 (${stats.total})` },
-              { id: 'core', label: `核心 (${stats.core})` },
-              { id: 'comic', label: `漫画源 (${stats.comic})` },
-              { id: 'custom', label: `自定义 (${stats.custom})` },
-            ] as const
-          ).map((item) => {
-            const active = filterScope === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setFilterScope(item.id)}
-                className={`rounded-lg border px-3 py-1.5 font-medium transition ${
-                  active
-                    ? 'border-brand/40 bg-brand text-paper'
-                    : 'border-paper-line bg-paper-card text-ink-600 hover:border-paper-deep'
-                }`}
+
+        <div className="flex shrink-0 items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={handleOpenNewRule}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-paper-line bg-paper-card px-3 py-2 text-xs font-medium text-brand transition hover:border-brand/40 hover:bg-paper-soft"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>新增</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-brand px-3.5 py-2 text-xs font-medium text-paper shadow-sm transition hover:bg-brand-hover"
+          >
+            <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>导入书源</span>
+          </button>
+          <div className="relative" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              aria-label="更多书源操作"
+              aria-haspopup="menu"
+              aria-expanded={moreMenuOpen}
+              onClick={() => setMoreMenuOpen((v) => !v)}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-paper-line bg-paper-card text-ink-600 transition hover:border-brand/40 hover:text-brand"
+            >
+              <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+            </button>
+            {moreMenuOpen && (
+              <div
+                role="menu"
+                className="animate-fade-in absolute right-0 top-10 z-50 w-36 overflow-hidden rounded-xl border border-paper-line bg-[#fffefa] py-1 shadow-float"
               >
-                {item.label}
-              </button>
-            );
-          })}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    handleResetAll();
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-seal hover:bg-seal-soft"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>恢复默认书源</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
       {/* 分页书源卡片网格 */}
       {pageItems.length === 0 ? (
-        <div className="mt-6 rounded-2xl border border-dashed border-paper-deep bg-paper-card/60 py-14 text-center text-sm text-ink-500">
-          未找到匹配的书源规则，可点击右上角「新增规则」或「导入书源」
+        <div className="mt-5 rounded-2xl border border-dashed border-paper-deep bg-paper-card/60 py-14 text-center text-sm text-ink-500">
+          未找到匹配的书源规则，可点击右上角「新增」或「导入书源」
         </div>
       ) : (
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
           {pageItems.map((rule) => {
             const isCore = coreIds.has(rule.id);
             const isCustom = isCustomRule(rule.id);
+            const sourceTag = isCore ? '核心' : isCustom ? '自定义' : '内置';
             return (
               <div
                 key={rule.id}
                 onClick={() => handleOpenEditRule(rule)}
-                className="group relative cursor-pointer rounded-2xl border border-paper-line bg-paper-card p-4 shadow-card transition hover:border-brand/40 hover:shadow-soft"
+                className="group relative min-w-0 cursor-pointer overflow-hidden rounded-2xl border border-paper-line/90 bg-paper-card p-3.5 shadow-card transition hover:border-brand/35 hover:shadow-soft"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="truncate font-serif text-[15px] font-bold text-brand">
-                      {rule.name}
+                    <div className="flex items-center gap-1.5">
+                      <div className="truncate font-serif text-[14px] font-bold text-brand">
+                        {rule.name}
+                      </div>
+                      {rule.kind === 'comic' && (
+                        <span className="shrink-0 rounded bg-seal-soft px-1.5 py-0.5 text-[9px] font-semibold text-seal">
+                          漫画
+                        </span>
+                      )}
                     </div>
-                    <div className="mt-1 truncate font-mono text-[11px] text-ink-500">
+                    <div className="mt-1 truncate font-mono text-[11px] text-ink-400">
                       {rule.hostPatterns.slice(0, 2).join(', ').replace(/\\\./g, '.')}
                     </div>
                   </div>
-                  <span className="shrink-0 rounded-full bg-brand-soft px-2 py-0.5 font-mono text-[10px] font-medium text-brand">
+                  <span className="shrink-0 font-mono text-[10px] text-ink-400">
                     P{rule.priority}
                   </span>
                 </div>
-                <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[10px]">
-                  {rule.kind === 'comic' && (
-                    <span className="rounded-md bg-seal-soft px-2 py-0.5 font-semibold text-seal">
-                      漫画
+                <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-paper-line/55 pt-2 text-[11px] text-ink-400">
+                  <span className="truncate">
+                    <span className={isCore ? 'font-medium text-jade' : isCustom ? 'font-medium text-seal' : ''}>
+                      {sourceTag}
                     </span>
-                  )}
-                  {isCore ? (
-                    <span className="rounded-md bg-jade-soft px-2 py-0.5 font-medium text-jade">
-                      核心精选
-                    </span>
-                  ) : isCustom ? (
-                    <span className="rounded-md bg-seal-soft px-2 py-0.5 font-medium text-seal">
-                      自定义/导入
-                    </span>
-                  ) : (
-                    <span className="rounded-md bg-paper-soft px-2 py-0.5 text-ink-600">
-                      社区内置
-                    </span>
-                  )}
-                  <span className="rounded-md bg-paper-soft px-2 py-0.5 font-mono text-ink-600">
-                    {rule.encoding.toUpperCase()}
-                  </span>
-                  <span className="rounded-md bg-paper-soft px-2 py-0.5 text-ink-600">
+                    {' · '}
+                    <span className="font-mono">{rule.encoding.toUpperCase()}</span>
+                    {' · '}
                     {rule.chapter.contentSelectors.length} 选择器
                   </span>
                   {isCustom && (
@@ -596,7 +640,7 @@ export const RulesView = forwardRef<RulesViewHandle, RulesViewProps>(function Ru
                         e.stopPropagation();
                         handleDeleteRule(rule);
                       }}
-                      className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-ink-400 transition hover:bg-seal-soft hover:text-seal"
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-ink-400 transition hover:bg-seal-soft hover:text-seal"
                     >
                       <Trash2 className="h-3 w-3" />
                       <span>删除</span>

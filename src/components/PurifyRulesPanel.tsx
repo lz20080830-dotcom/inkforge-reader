@@ -2,11 +2,11 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState }
 import { createPortal } from 'react-dom';
 import JSZip from 'jszip';
 import {
-  ChevronDown,
   ChevronUp,
   Download,
   Eraser,
   FileUp,
+  MoreHorizontal,
   Pencil,
   Plus,
   Replace,
@@ -85,8 +85,10 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
     const [searchQuery, setSearchQuery] = useState('');
     const [activeGroup, setActiveGroup] = useState('全部');
 
-    // 实时净化测试台状态
-    const [testOpen, setTestOpen] = useState(true);
+    // 快捷工具折叠状态（默认收起，保持页面清爽，点击一键展开）
+    const [testOpen, setTestOpen] = useState(false);
+    const [quickOpen, setQuickOpen] = useState(false);
+    const [moreMenuOpen, setMoreMenuOpen] = useState(false);
     const [testTitle, setTestTitle] = useState(PURIFY_SAMPLE_TITLE);
     const [testText, setTestText] = useState(PURIFY_SAMPLE_TEXT);
     const [testScope, setTestScope] = useState('');
@@ -112,8 +114,25 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
 
     useEffect(() => subscribeReplaceRulesChange(() => setVersion((v) => v + 1)), []);
 
+    useEffect(() => {
+      const close = () => setMoreMenuOpen(false);
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') close();
+      };
+      window.addEventListener('click', close);
+      window.addEventListener('keydown', onKey);
+      return () => {
+        window.removeEventListener('click', close);
+        window.removeEventListener('keydown', onKey);
+      };
+    }, []);
+
     useImperativeHandle(ref, () => ({
       handleBack() {
+        if (moreMenuOpen) {
+          setMoreMenuOpen(false);
+          return true;
+        }
         if (importOpen) {
           setImportOpen(false);
           return true;
@@ -371,69 +390,159 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
     };
 
     return (
-      <div className="mt-5 space-y-5">
-        {/* 顶部控制条与操作按钮 */}
-        <div className="flex flex-col gap-3 rounded-2xl border border-paper-line bg-paper-card p-4 shadow-card sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-3">
+      <div className="mt-4 space-y-3.5">
+        {/* 极简顶部控制条：全局开关 + 快捷工具展开按钮 + 新增 / 更多 */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-paper-line/90 bg-paper-card px-3.5 py-2.5 shadow-card">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
+              role="switch"
+              aria-checked={purifyEnabled}
               onClick={() => {
                 onTogglePurifyEnabled(!purifyEnabled);
                 onNotify(!purifyEnabled ? '已开启全局内容净化' : '已暂停全局内容净化（显示原文）', 'info');
               }}
-              className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
-                purifyEnabled
-                  ? 'border-jade/35 bg-jade-soft text-jade'
-                  : 'border-paper-deep bg-paper-soft text-ink-500'
-              }`}
+              className="inline-flex items-center gap-2 text-xs font-semibold text-brand"
             >
-              <span className={`h-2 w-2 rounded-full ${purifyEnabled ? 'bg-jade' : 'bg-ink-400'}`} />
-              <span>{purifyEnabled ? '全局净化已开启' : '全局净化已暂停'}</span>
+              <span
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  purifyEnabled ? 'bg-jade' : 'bg-paper-deep'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${
+                    purifyEnabled ? 'translate-x-[18px]' : 'translate-x-1'
+                  }`}
+                />
+              </span>
+              <span>{purifyEnabled ? '全局净化开启' : '已暂停'}</span>
             </button>
-            <div className="text-xs text-ink-500">
-              已启用 <span className="font-mono font-semibold text-brand">{enabledCount}</span> /{' '}
-              <span className="font-mono">{rules.length}</span> 条规则 · 兼容《阅读》Legado 替换净化格式
-            </div>
+            <span className="text-[11px] text-ink-400">
+              {enabledCount}/{rules.length} 启用
+            </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              aria-expanded={quickOpen}
+              onClick={() => setQuickOpen((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
+                quickOpen
+                  ? 'border-seal/40 bg-seal-soft text-seal'
+                  : 'border-paper-line bg-paper/70 text-ink-600 hover:border-brand/40 hover:text-brand'
+              }`}
+            >
+              <Replace className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>一键替换</span>
+            </button>
+            <button
+              type="button"
+              aria-expanded={testOpen}
+              onClick={() => setTestOpen((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
+                testOpen
+                  ? 'border-brand/40 bg-brand-soft text-brand'
+                  : 'border-paper-line bg-paper/70 text-ink-600 hover:border-brand/40 hover:text-brand'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>测试台</span>
+            </button>
             <button
               type="button"
               onClick={openNew}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-brand px-3.5 py-2 text-xs font-medium text-paper shadow-sm transition hover:bg-brand-hover"
+              className="inline-flex items-center gap-1 rounded-xl bg-brand px-3 py-1.5 text-xs font-medium text-paper shadow-sm transition hover:bg-brand-hover"
             >
-              <Plus className="h-4 w-4" />
-              <span>新增净化</span>
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>新增</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setImportOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-seal px-3.5 py-2 text-xs font-medium text-white shadow-sm transition hover:bg-seal-hover"
-            >
-              <FileUp className="h-3.5 w-3.5" />
-              <span>导入规则</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExportJson}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-paper-deep bg-paper px-3 py-2 text-xs font-medium text-ink-700 transition hover:bg-paper-soft"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>导出 JSON</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleReset}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-paper-deep bg-paper px-3 py-2 text-xs font-medium text-ink-700 transition hover:bg-paper-soft"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>恢复默认</span>
-            </button>
+
+            <div className="relative" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                aria-label="更多净化规则操作"
+                aria-haspopup="menu"
+                aria-expanded={moreMenuOpen}
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-paper-line bg-paper-card text-ink-600 transition hover:border-brand/40 hover:text-brand"
+              >
+                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+              </button>
+              {moreMenuOpen && (
+                <div
+                  role="menu"
+                  className="animate-fade-in absolute right-0 top-10 z-50 w-40 overflow-hidden rounded-xl border border-paper-line bg-[#fffefa] py-1 shadow-float"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setImportOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-ink-700 hover:bg-paper-soft hover:text-brand"
+                  >
+                    <FileUp className="h-3.5 w-3.5 text-ink-400" aria-hidden="true" />
+                    <span>导入净化规则</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      handleExportJson();
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-ink-700 hover:bg-paper-soft hover:text-brand"
+                  >
+                    <Download className="h-3.5 w-3.5 text-ink-400" aria-hidden="true" />
+                    <span>导出 JSON</span>
+                  </button>
+                  <div className="my-1 h-px bg-paper-line/80" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      handleBatchToggle(true);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-jade hover:bg-jade-soft/50"
+                  >
+                    <span>全部启用当前筛选</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      handleBatchToggle(false);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-600 hover:bg-paper-soft"
+                  >
+                    <span>全部禁用当前筛选</span>
+                  </button>
+                  <div className="my-1 h-px bg-paper-line/80" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      handleReset();
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-seal hover:bg-seal-soft"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>恢复默认规则</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* 自定义一键替换快捷卡片 */}
-        <section className="rounded-2xl border border-paper-line bg-paper-card p-4 shadow-card">
+        {/* 按需展开：自定义一键替换 */}
+        {quickOpen && (
+        <section className="animate-fade-in rounded-2xl border border-paper-line bg-paper-card p-4 shadow-card">
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-bold text-brand">
               <Replace className="h-4 w-4 text-seal" />
@@ -514,33 +623,32 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
             </button>
           </div>
           <p className="mt-2 text-[11px] text-ink-400">
-            无需填写正则即可添加自定义词组替换；留空目标词即删除原词，也可在阅读器顶栏点替换图标边看边预览。
+            无需填写正则即可添加自定义词组替换；留空目标词即删除原词。
           </p>
         </section>
+        )}
 
-        {/* 实时净化测试台 */}
-        <section className="overflow-hidden rounded-2xl border border-paper-line bg-paper-card shadow-card">
-          <button
-            type="button"
-            onClick={() => setTestOpen((v) => !v)}
-            className="flex w-full items-center justify-between px-4 py-3.5 text-left transition hover:bg-paper-soft/40 md:px-5"
-          >
+        {/* 按需展开：实时净化测试台 */}
+        {testOpen && (
+        <section className="animate-fade-in overflow-hidden rounded-2xl border border-paper-line bg-paper-card shadow-card">
+          <div className="flex items-center justify-between border-b border-paper-line/75 px-4 py-3">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-seal" />
-              <h2 className="font-serif text-sm font-bold text-brand md:text-base">实时净化测试台</h2>
+              <h2 className="font-serif text-sm font-bold text-brand">实时净化测试台</h2>
               <span className="rounded-full bg-seal-soft px-2 py-0.5 font-mono text-[11px] font-medium text-seal">
-                已净化 {testResult.removedChars} 字 · 命中 {testResult.hits.length} 条规则
+                净化 {testResult.removedChars} 字 · 命中 {testResult.hits.length} 条
               </span>
             </div>
-            {testOpen ? (
-              <ChevronUp className="h-4 w-4 text-ink-400" />
-            ) : (
-              <ChevronDown className="h-4 w-4 text-ink-400" />
-            )}
-          </button>
+            <button
+              type="button"
+              onClick={() => setTestOpen(false)}
+              className="rounded-lg p-1 text-ink-400 hover:bg-paper-soft hover:text-brand"
+            >
+              <ChevronUp className="h-4 w-4" />
+            </button>
+          </div>
 
-          {testOpen && (
-            <div className="border-t border-paper-line/80 p-4 md:p-5">
+          <div className="p-4">
               <div className="mb-3 grid gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-ink-500">测试章节标题（可选）</label>
@@ -593,10 +701,10 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
                     </div>
                   </div>
                   <textarea
-                    rows={7}
+                    rows={6}
                     value={testText}
                     onChange={(e) => setTestText(e.target.value)}
-                    placeholder="粘贴需要测试的小说片段（支持广告、导航栏残渣、零宽字符或乱码）..."
+                    placeholder="粘贴需要测试的小说片段..."
                     className="w-full rounded-xl border border-paper-line bg-paper p-3 font-mono text-xs leading-relaxed text-ink-800 outline-none focus:border-brand/60"
                   />
                 </div>
@@ -606,7 +714,7 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
                     <span className="font-medium text-jade">净化后效果</span>
                     <span className="font-mono text-[11px] text-ink-400">所见即所得</span>
                   </div>
-                  <div className="min-h-[158px] rounded-xl border border-jade/30 bg-[#f5faf7] p-3 text-xs leading-relaxed text-ink-900">
+                  <div className="min-h-[140px] rounded-xl border border-jade/30 bg-[#f5faf7] p-3 text-xs leading-relaxed text-ink-900">
                     {testTitle && (
                       <div className="mb-2 border-b border-jade/20 pb-1.5 font-serif text-sm font-bold text-brand">
                         {testResult.title || testTitle}
@@ -634,13 +742,13 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
                   ))}
                 </div>
               )}
-            </div>
-          )}
+          </div>
         </section>
+        )}
 
-        {/* 搜索、分组与批量开关 */}
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        {/* 单行搜索与水平可滚分组胶囊 */}
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 text-xs">
             {groups.map((grp) => {
               const active = activeGroup === grp;
               const cnt = grp === '全部' ? rules.length : rules.filter((r) => r.group === grp).length;
@@ -649,152 +757,131 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
                   key={grp}
                   type="button"
                   onClick={() => setActiveGroup(grp)}
-                  className={`rounded-lg border px-3 py-1.5 font-medium transition ${
+                  className={`shrink-0 rounded-full border px-3 py-1 font-medium transition ${
                     active
-                      ? 'border-brand/40 bg-brand text-paper'
-                      : 'border-paper-line bg-paper-card text-ink-600 hover:border-paper-deep'
+                      ? 'border-brand bg-brand text-paper shadow-sm'
+                      : 'border-paper-line bg-paper-card text-ink-600 hover:border-brand/40 hover:text-brand'
                   }`}
                 >
-                  {grp} ({cnt})
+                  {grp}
+                  <span className="ml-1 font-mono text-[10px] opacity-75">{cnt}</span>
                 </button>
               );
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[200px] flex-1 sm:flex-none">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-400" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="筛选名称、规则或范围..."
-                className="w-full rounded-xl border border-paper-line bg-paper-card py-1.5 pl-9 pr-3 text-xs text-ink-900 outline-none focus:border-brand/60"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() => handleBatchToggle(true)}
-              className="rounded-lg border border-jade/30 bg-jade-soft px-2.5 py-1.5 text-[11px] font-medium text-jade transition hover:opacity-85"
-            >
-              启用当前筛选
-            </button>
-            <button
-              type="button"
-              onClick={() => handleBatchToggle(false)}
-              className="rounded-lg border border-paper-deep bg-paper-card px-2.5 py-1.5 text-[11px] font-medium text-ink-600 transition hover:bg-paper-soft"
-            >
-              禁用当前筛选
-            </button>
+          <div className="relative shrink-0 sm:w-56">
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-400"
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="筛选名称或规则..."
+              className="w-full rounded-xl border border-paper-line/90 bg-paper-card py-1.5 pl-8 pr-3 text-xs text-ink-900 outline-none focus:border-brand/50"
+            />
           </div>
         </div>
 
-        {/* 净化规则列表 */}
+        {/* 净化规则列表（清爽排印 + 拨动开关，告别五彩徽章轰炸） */}
         {filteredRules.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-paper-deep bg-paper-card/60 py-12 text-center text-sm text-ink-500">
             当前筛选条件下暂无净化规则
           </div>
         ) : (
-          <div className="grid gap-3 md:grid-cols-2">
-            {filteredRules.map((rule) => (
-              <div
-                key={rule.id}
-                className={`rounded-2xl border p-4 shadow-card transition ${
-                  rule.isEnabled
-                    ? 'border-paper-line bg-paper-card'
-                    : 'border-paper-line/70 bg-paper-soft/45 opacity-75'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <h3 className="truncate font-serif text-sm font-bold text-brand">{rule.name}</h3>
-                      <span className="rounded-full bg-paper-soft px-2 py-0.5 text-[10px] font-medium text-ink-600">
-                        {rule.group}
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                          rule.isSwap
-                            ? 'bg-amber-100 text-amber-800'
-                            : rule.isRegex
-                              ? 'bg-seal-soft text-seal'
-                              : 'bg-brand-soft text-brand'
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+            {filteredRules.map((rule) => {
+              const modeLabel = rule.isSwap ? '互换' : rule.isRegex ? '正则' : '文本';
+              const targetLabel =
+                rule.scopeTitle && rule.scopeContent
+                  ? '标题/正文'
+                  : rule.scopeTitle
+                    ? '仅标题'
+                    : '正文';
+              return (
+                <div
+                  key={rule.id}
+                  className={`min-w-0 overflow-hidden rounded-2xl border p-3.5 shadow-card transition ${
+                    rule.isEnabled
+                      ? 'border-paper-line/90 bg-paper-card'
+                      : 'border-paper-line/60 bg-paper-soft/35 opacity-70'
+                  }`}
+                >
+                  <div className="flex min-w-0 items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <h3 className="truncate font-serif text-sm font-bold text-brand">
+                        {rule.name}
+                      </h3>
+                      <div className="mt-0.5 truncate text-[11px] text-ink-400">
+                        <span>{rule.group}</span>
+                        {' · '}
+                        <span className={rule.isSwap ? 'text-amber-700' : rule.isRegex ? 'text-seal' : 'text-brand'}>
+                          {modeLabel}
+                        </span>
+                        {' · '}
+                        <span>{targetLabel}</span>
+                        {rule.scope ? ` · 限：${rule.scope}` : ''}
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={rule.isEnabled}
+                        aria-label={`${rule.isEnabled ? '禁用' : '启用'}规则 ${rule.name}`}
+                        onClick={() => toggleReplaceRule(rule.id, !rule.isEnabled)}
+                        className={`relative mr-1 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                          rule.isEnabled ? 'bg-jade' : 'bg-paper-deep'
                         }`}
                       >
-                        {rule.isSwap ? '互换' : rule.isRegex ? '正则' : '文本'}
-                      </span>
-                      {rule.scopeTitle && (
-                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-800">
-                          标题
-                        </span>
-                      )}
-                      {rule.scopeContent && (
-                        <span className="rounded-full bg-jade-soft px-2 py-0.5 text-[10px] font-medium text-jade">
-                          正文
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-1 text-[11px] text-ink-400">
-                      范围：{rule.scope ? rule.scope : '全局生效'}
-                      {rule.excludeScope ? ` · 排除：${rule.excludeScope}` : ''}
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${
+                            rule.isEnabled ? 'translate-x-[18px]' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEdit(rule)}
+                        title="编辑规则"
+                        className="rounded-lg p-1.5 text-ink-400 transition hover:bg-paper-soft hover:text-brand"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          deleteReplaceRule(rule.id);
+                          onNotify(`已删除净化规则「${rule.name}」`, 'info');
+                        }}
+                        title="删除规则"
+                        className="rounded-lg p-1.5 text-ink-400 transition hover:bg-seal-soft hover:text-seal"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => toggleReplaceRule(rule.id, !rule.isEnabled)}
-                      className={`rounded-full px-2.5 py-1 text-[10px] font-semibold transition ${
-                        rule.isEnabled
-                          ? 'bg-jade text-white'
-                          : 'bg-paper-deep/70 text-ink-600 hover:bg-paper-deep'
-                      }`}
-                    >
-                      {rule.isEnabled ? '已启用' : '已禁用'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEdit(rule)}
-                      title="编辑规则"
-                      className="rounded-lg p-1.5 text-ink-500 transition hover:bg-paper-soft hover:text-brand"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        deleteReplaceRule(rule.id);
-                        onNotify(`已删除净化规则「${rule.name}」`, 'info');
-                      }}
-                      title="删除规则"
-                      className="rounded-lg p-1.5 text-ink-400 transition hover:bg-seal-soft hover:text-seal"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="mt-2.5 rounded-xl border border-paper-line/80 bg-paper/75 px-3 py-2 font-mono text-[11px] text-ink-700">
-                  {rule.isSwap ? (
-                    <div className="truncate" title={rule.pattern}>
-                      <span className="text-ink-400">互换：</span>
-                      {rule.pattern.replace(/[\r\n]+/g, ' · ')}
-                    </div>
-                  ) : (
-                    <>
+                  <div className="mt-2 min-w-0 overflow-hidden rounded-xl border border-paper-line/70 bg-paper/65 px-2.5 py-1.5 font-mono text-[11px] text-ink-600">
+                    {rule.isSwap ? (
                       <div className="truncate" title={rule.pattern}>
-                        <span className="text-ink-400">匹配：</span>
-                        {rule.pattern}
+                        <span className="text-ink-400">互换 </span>
+                        {rule.pattern.replace(/[\r\n]+/g, ' · ')}
                       </div>
-                      <div className="mt-1 truncate" title={rule.replacement}>
-                        <span className="text-ink-400">替换：</span>
-                        {rule.replacement ? rule.replacement : <span className="italic text-ink-400">（删除）</span>}
+                    ) : (
+                      <div className="truncate" title={`${rule.pattern} → ${rule.replacement || '删除'}`}>
+                        <span className="text-ink-400">{rule.pattern}</span>
+                        <span className="mx-1.5 text-seal/70">→</span>
+                        {rule.replacement ? rule.replacement : <span className="italic text-ink-400">删除</span>}
                       </div>
-                    </>
-                  )}
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 

@@ -15,6 +15,7 @@ import {
   List,
   Loader2,
   Moon,
+  MoreHorizontal,
   Pause,
   Play,
   RefreshCw,
@@ -201,6 +202,7 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
   const [dictResult, setDictResult] = useState<DictionaryLookupResult | null>(null);
   const [replaceOpen, setReplaceOpen] = useState(false);
   const [replaceInitialFind, setReplaceInitialFind] = useState('');
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
 
   const [engineOverride, setEngineOverride] = useState<'foliate' | 'native' | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>('typography');
@@ -633,8 +635,30 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
     onClose();
   };
 
+  useEffect(() => {
+    if (!chromeVisible) setMoreMenuOpen(false);
+  }, [chromeVisible]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const close = () => setMoreMenuOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [moreMenuOpen]);
+
   useImperativeHandle(ref, () => ({
     handleBack() {
+      if (moreMenuOpen) {
+        setMoreMenuOpen(false);
+        return true;
+      }
       if (replaceOpen) {
         setReplaceOpen(false);
         return true;
@@ -1385,98 +1409,169 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div
+          role="toolbar"
+          aria-label="阅读器顶栏操作"
+          className="flex shrink-0 items-center gap-1"
+        >
           <button
             type="button"
-            onClick={() => setEngineOverride(useFoliate ? 'native' : 'foliate')}
-            title="切换阅读引擎"
-            className="hidden items-center rounded-lg border px-2.5 py-1 text-[11px] font-medium transition hover:opacity-80 sm:inline-flex"
-            style={{ borderColor: theme.border, color: theme.muted, backgroundColor: theme.bg }}
-          >
-            {preparingEpub ? '打包中...' : useFoliate ? 'Foliate 引擎' : '原生引擎'}
-          </button>
-          <button
-            type="button"
-            onClick={() => handleOpenQuickReplace()}
-            title="自定义一键替换 (Ctrl+H)"
-            className="rounded-xl p-1.5 transition hover:bg-black/10 sm:p-2"
-            style={replaceOpen ? { color: theme.accent, backgroundColor: `${theme.accent}18` } : undefined}
-          >
-            <Replace className="h-[18px] w-[18px]" />
-          </button>
-          <button
-            type="button"
-            onClick={() => handleOpenDictionary()}
-            title="查词典 / 百科"
-            className="rounded-xl p-1.5 transition hover:bg-black/10 sm:p-2"
-          >
-            <BookOpenText className="h-[18px] w-[18px]" />
-          </button>
-          {onSwitchSource && (
-            <button
-              type="button"
-              onClick={() => {
-                handleCloseReader();
-                onSwitchSource(book.title);
-              }}
-              title="全网搜索换源"
-              className="rounded-xl p-2 transition hover:bg-black/10"
-            >
-              <RefreshCw className="h-[17px] w-[17px]" />
-            </button>
-          )}
-          <button
-            type="button"
+            aria-label="语音听书"
+            aria-pressed={ttsActive}
             onClick={handleToggleTtsBar}
-            title="TTS 语音听书"
+            title="语音听书"
             className="rounded-xl p-2 transition hover:bg-black/10"
             style={ttsActive ? { color: theme.accent, backgroundColor: `${theme.accent}18` } : undefined}
           >
-            <Headphones className="h-[18px] w-[18px]" />
+            <Headphones className="h-[18px] w-[18px]" aria-hidden="true" />
           </button>
           <button
             type="button"
-            onClick={() => {
-              if (useFoliate) {
-                setEngineOverride('native');
-                setAnnotationMode(true);
-                onNotify('已切至原生引擎并开启批注模式：轻点任意段落即可高亮记笔记', 'info');
-                return;
-              }
-              const next = !annotationMode;
-              setAnnotationMode(next);
-              if (next) onNotify('批注模式已开启：轻点任意段落即可高亮记笔记', 'info');
-            }}
-            title="批注高亮模式"
-            className="rounded-xl p-2 transition hover:bg-black/10"
-            style={annotationMode ? { color: theme.accent, backgroundColor: `${theme.accent}18` } : undefined}
-          >
-            <Highlighter className="h-[18px] w-[18px]" />
-          </button>
-          <button
-            type="button"
+            aria-label="添加书签"
             onClick={handleAddBookmark}
             title="添加书签"
             className="rounded-xl p-2 transition hover:bg-black/10"
           >
-            <BookmarkPlus className="h-[18px] w-[18px]" />
+            <BookmarkPlus className="h-[18px] w-[18px]" aria-hidden="true" />
           </button>
-          <button
-            type="button"
-            onClick={() => setDrawer(drawer === 'search' ? null : 'search')}
-            title="全文检索 (Ctrl+F)"
-            className="hidden rounded-xl p-2 transition hover:bg-black/10 sm:inline-flex"
-          >
-            <Search className="h-[18px] w-[18px]" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setDrawer(drawer === 'export' ? null : 'export')}
-            title="导出电子书"
-            className="rounded-xl p-2 transition hover:bg-black/10"
-          >
-            <Download className="h-[18px] w-[18px]" />
-          </button>
+          <div className="relative" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              aria-label="更多阅读工具"
+              aria-haspopup="menu"
+              aria-expanded={moreMenuOpen}
+              onClick={() => setMoreMenuOpen((v) => !v)}
+              title="更多阅读工具"
+              className="relative rounded-xl p-2 transition hover:bg-black/10"
+              style={
+                moreMenuOpen || annotationMode
+                  ? { color: theme.accent, backgroundColor: `${theme.accent}18` }
+                  : undefined
+              }
+            >
+              <MoreHorizontal className="h-[18px] w-[18px]" aria-hidden="true" />
+              {annotationMode && (
+                <span
+                  className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: theme.accent }}
+                />
+              )}
+            </button>
+
+            {moreMenuOpen && (
+              <div
+                role="menu"
+                aria-label="更多阅读工具菜单"
+                className="animate-fade-in absolute right-0 top-11 z-50 w-48 overflow-hidden rounded-2xl border py-1.5 shadow-float backdrop-blur-xl"
+                style={{
+                  backgroundColor: theme.surface,
+                  borderColor: theme.border,
+                  color: theme.text,
+                }}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    handleOpenQuickReplace();
+                  }}
+                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium transition hover:bg-black/5"
+                >
+                  <Replace className="h-4 w-4 shrink-0" style={{ color: theme.accent }} aria-hidden="true" />
+                  <span>自定义一键替换</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    handleOpenDictionary();
+                  }}
+                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium transition hover:bg-black/5"
+                >
+                  <BookOpenText className="h-4 w-4 shrink-0 opacity-75" aria-hidden="true" />
+                  <span>查词典 · 百科</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    if (useFoliate) {
+                      setEngineOverride('native');
+                      setAnnotationMode(true);
+                      onNotify('已切至原生引擎并开启批注模式：轻点任意段落即可高亮记笔记', 'info');
+                      return;
+                    }
+                    const next = !annotationMode;
+                    setAnnotationMode(next);
+                    if (next) onNotify('批注模式已开启：轻点任意段落即可高亮记笔记', 'info');
+                  }}
+                  className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs font-medium transition hover:bg-black/5"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Highlighter
+                      className="h-4 w-4 shrink-0"
+                      style={{ color: annotationMode ? theme.accent : undefined }}
+                      aria-hidden="true"
+                    />
+                    <span>段落批注高亮</span>
+                  </span>
+                  {annotationMode && (
+                    <span className="text-[10px] font-semibold" style={{ color: theme.accent }}>
+                      开启中
+                    </span>
+                  )}
+                </button>
+                {onSwitchSource && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      handleCloseReader();
+                      onSwitchSource(book.title);
+                    }}
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium transition hover:bg-black/5"
+                  >
+                    <RefreshCw className="h-4 w-4 shrink-0 opacity-75" aria-hidden="true" />
+                    <span>全网搜索换源</span>
+                  </button>
+                )}
+                <div className="my-1 h-px" style={{ backgroundColor: theme.border }} />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setEngineOverride(useFoliate ? 'native' : 'foliate');
+                  }}
+                  className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs font-medium transition hover:bg-black/5"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Sparkles className="h-4 w-4 shrink-0 opacity-75" aria-hidden="true" />
+                    <span>阅读引擎</span>
+                  </span>
+                  <span className="font-mono text-[10px]" style={{ color: theme.muted }}>
+                    {preparingEpub ? '打包中' : useFoliate ? 'Foliate' : '原生'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setDrawer(drawer === 'export' ? null : 'export');
+                  }}
+                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium transition hover:bg-black/5"
+                >
+                  <Download className="h-4 w-4 shrink-0 opacity-75" aria-hidden="true" />
+                  <span>导出电子书</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 

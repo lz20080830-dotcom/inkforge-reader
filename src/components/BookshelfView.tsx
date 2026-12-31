@@ -218,6 +218,7 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
     const [importing, setImporting] = useState(false);
     const [loadingSample, setLoadingSample] = useState(false);
     const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
+    const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
     const [isDragging, setIsDragging] = useState(false);
     const dragCounterRef = useRef(0);
 
@@ -260,9 +261,19 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
     }, [books]);
 
     useEffect(() => {
-      const closeMenu = () => setMenuOpenId(null);
+      const closeMenu = () => {
+        setMenuOpenId(null);
+        setHeaderMenuOpen(false);
+      };
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') closeMenu();
+      };
       window.addEventListener('click', closeMenu);
-      return () => window.removeEventListener('click', closeMenu);
+      window.addEventListener('keydown', onKey);
+      return () => {
+        window.removeEventListener('click', closeMenu);
+        window.removeEventListener('keydown', onKey);
+      };
     }, []);
 
     // 向 App 暴露逐级返回处理器
@@ -270,6 +281,10 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
       ref,
       () => ({
         handleBack: () => {
+          if (headerMenuOpen) {
+            setHeaderMenuOpen(false);
+            return true;
+          }
           if (menuOpenId) {
             setMenuOpenId(null);
             return true;
@@ -308,6 +323,7 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
         },
       }),
       [
+        headerMenuOpen,
         menuOpenId,
         importModalOpen,
         backupModalOpen,
@@ -859,12 +875,12 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
               </div>
             </div>
 
-            <div className="mt-3 flex items-center gap-1.5 font-serif text-[14px] font-bold leading-snug text-brand md:text-[15px]">
-              <Folder className="h-3.5 w-3.5 shrink-0 text-seal/85" />
+            <div className="mt-2.5 flex items-center gap-1 font-serif text-[13px] font-bold leading-snug text-brand sm:text-[14px]">
+              <Folder className="h-3.5 w-3.5 shrink-0 text-seal/80" />
               <span className="truncate">{folder.name}</span>
             </div>
-            <div className="mt-0.5 truncate text-xs text-ink-500">
-              文件夹 · {count} 本藏书
+            <div className="mt-0.5 truncate text-[11px] text-ink-400">
+              {count} 本藏书
             </div>
           </button>
         </div>
@@ -1008,49 +1024,44 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
           >
             <div className="relative w-full">
               <BookCover book={book} hideBrandMark className="aspect-[5/7] w-full" />
-              {book.newChapterBadge && book.newChapterBadge > 0 && (
+              {book.newChapterBadge && book.newChapterBadge > 0 ? (
                 <span className="absolute left-1.5 top-1.5 rounded-full bg-seal px-1.5 py-0.5 font-mono text-[10px] font-bold text-white shadow-sm">
                   +{book.newChapterBadge}新
                 </span>
-              )}
+              ) : book.kind === 'comic' ? (
+                <span className="absolute left-1.5 top-1.5 rounded bg-brand/80 px-1.5 py-0.5 text-[9px] font-medium text-paper backdrop-blur-sm">
+                  漫画
+                </span>
+              ) : null}
               {(book.failedChapterCount ?? 0) > 0 && (
-                <span className="absolute bottom-1.5 right-1.5 rounded bg-amber-500/95 px-1.5 py-0.5 font-mono text-[9px] font-bold text-white shadow-sm">
-                  {book.failedChapterCount}章待补
+                <span className="absolute bottom-1.5 right-1.5 rounded bg-amber-600/95 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-white shadow-sm">
+                  待补{book.failedChapterCount}
                 </span>
               )}
             </div>
 
-            <div className="mt-3 flex items-center gap-1 font-serif text-[14px] font-bold leading-snug text-ink-900 md:text-[15px]">
+            <div className="mt-2.5 flex items-center gap-1 font-serif text-[13px] font-bold leading-snug text-ink-900 sm:text-[14px]">
               {book.pinned && <Pin className="h-3 w-3 shrink-0 text-seal" />}
               <span className="truncate">{book.title}</span>
             </div>
-            <div className="mt-0.5 truncate text-xs text-ink-500">
-              {book.author || '佚名'}
-              {display.mode === 'flat' && book.group ? ` · ${book.group}` : ''}
-            </div>
-
-            <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-ink-400">
-              <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                {book.kind === 'comic' && (
-                  <span className="shrink-0 rounded bg-seal-soft px-1.5 py-0.2 text-[9px] font-semibold text-seal">
-                    漫画
-                  </span>
-                )}
-                <span className="truncate">
-                  {ORIGIN_LABEL[book.origin]} · {getBookChapterCount(book)}
-                  {book.kind === 'comic' ? '话' : '章'}
-                </span>
+            <div className="mt-0.5 flex items-center justify-between gap-1.5 text-[11px] text-ink-400">
+              <span className="truncate">
+                {book.author || '佚名'}
+                {display.mode === 'flat' && book.group ? ` · ${book.group}` : ''}
               </span>
-              <span className={`shrink-0 font-mono ${pct > 0 ? 'font-medium text-seal' : ''}`}>
+              <span className={`shrink-0 font-mono text-[10px] ${pct > 0 ? 'font-medium text-seal' : ''}`}>
                 {pct > 0 ? `${pct}%` : '未读'}
               </span>
             </div>
-            <div className="mt-1 h-[3px] w-full overflow-hidden rounded-full bg-paper-deep/45">
-              <div
-                className="h-full rounded-full bg-seal transition-all duration-300"
-                style={{ width: `${pct}%` }}
-              />
-            </div>
+
+            {pct > 0 && (
+              <div className="mt-1.5 h-[2px] w-full overflow-hidden rounded-full bg-paper-deep/40">
+                <div
+                  className="h-full rounded-full bg-seal transition-all duration-300"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            )}
           </button>
         </div>
       );
@@ -1088,20 +1099,18 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
             document.body
           )}
 
-        {/* 顶部标题与操作栏 */}
-        <div className="flex flex-col gap-3.5 md:flex-row md:items-end md:justify-between">
+        {/* 顶部极简标题与精炼操作栏 */}
+        <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="font-serif text-2xl font-bold tracking-wide text-brand md:text-[28px]">
-              {openFolderName ? `文件夹 · ${openFolderName}` : '我的书架'}
+            <h1 className="truncate font-serif text-xl font-bold tracking-wide text-brand md:text-[26px]">
+              {openFolderName ? openFolderName : '我的书架'}
             </h1>
-            <p className="mt-1 text-xs text-ink-500 md:text-sm">
+            <p className="mt-0.5 text-xs text-ink-400">
               {openFolderName ? (
-                <>
-                  当前文件夹共 {openFolderBookCount} 本藏书 · 拖入或导入的书将自动归入此夹
-                </>
+                <>共 {openFolderBookCount} 本藏书</>
               ) : (
                 <>
-                  藏书 {books.length} 部
+                  {books.length} 部藏书
                   {allFolders.length > 0 ? ` · ${allFolders.length} 个文件夹` : ''}
                   {totalWords > 0
                     ? ` · ${
@@ -1110,27 +1119,22 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
                           : `${totalWords.toLocaleString()} 字`
                       }`
                     : ''}
-                  {totalAnnotations > 0 ? ` · ${totalAnnotations} 条批注` : ''}
+                  {totalAnnotations > 0 ? ` · ${totalAnnotations} 批注` : ''}
                 </>
               )}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[140px] flex-1 md:w-52 md:flex-none">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" />
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜索书名、作者或文件夹..."
-                className="w-full rounded-xl border border-paper-line bg-paper-card/90 py-2 pl-9 pr-3 text-xs text-ink-900 shadow-card outline-none transition placeholder:text-ink-400 focus:border-brand/50 focus:bg-paper-card focus:ring-2 focus:ring-brand/10 md:text-sm"
-              />
-            </div>
-
-            <div className="inline-flex shrink-0 rounded-xl border border-paper-line bg-paper-card/90 p-0.5 shadow-card">
+          <div
+            role="toolbar"
+            aria-label="书架操作"
+            className="flex shrink-0 items-center gap-2"
+          >
+            <div className="hidden shrink-0 rounded-xl border border-paper-line bg-paper-card/90 p-0.5 shadow-card sm:inline-flex">
               <button
                 type="button"
+                aria-label="网格视图"
+                aria-pressed={viewMode === 'grid'}
                 onClick={() => setViewMode('grid')}
                 title="网格视图"
                 className={`rounded-lg p-1.5 transition ${
@@ -1139,10 +1143,12 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
                     : 'text-ink-400 hover:text-brand'
                 }`}
               >
-                <LayoutGrid className="h-4 w-4" />
+                <LayoutGrid className="h-4 w-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
+                aria-label="列表视图"
+                aria-pressed={viewMode === 'list'}
                 onClick={() => setViewMode('list')}
                 title="列表视图"
                 className={`rounded-lg p-1.5 transition ${
@@ -1151,81 +1157,149 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
                     : 'text-ink-400 hover:text-brand'
                 }`}
               >
-                <List className="h-4 w-4" />
+                <List className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
-            {!openFolderName && (
+            {batchMode ? (
               <button
                 type="button"
-                onClick={openCreateFolderModal}
-                className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-paper-line bg-paper-card/95 px-2.5 py-2 text-xs font-medium text-brand shadow-card transition hover:border-brand/40 hover:bg-paper-soft md:gap-1.5 md:px-3 md:text-sm"
+                onClick={exitBatchMode}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-seal px-3.5 py-2 text-xs font-medium text-white shadow-sm transition hover:bg-seal-hover sm:text-sm"
               >
-                <FolderPlus className="h-4 w-4 text-seal" />
-                <span>新建文件夹</span>
+                <Check className="h-4 w-4" aria-hidden="true" />
+                <span>完成整理</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={importing}
+                onClick={() => setImportModalOpen(true)}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-brand px-3.5 py-2 text-xs font-medium text-paper shadow-sm transition hover:bg-brand-hover disabled:opacity-60 sm:text-sm"
+              >
+                <FilePlus2 className="h-4 w-4" aria-hidden="true" />
+                <span>{importing ? '导入中...' : '导入'}</span>
               </button>
             )}
 
-            {books.length > 0 && (
+            {/* 更多书架管理操作收纳菜单 */}
+            <div className="relative" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
+                aria-label="更多书架操作"
+                aria-haspopup="menu"
+                aria-expanded={headerMenuOpen}
+                title="更多书架操作"
                 onClick={() => {
-                  if (batchMode) {
-                    exitBatchMode();
-                  } else {
-                    setBatchMode(true);
-                    setSelectedBookIds(new Set());
-                  }
+                  setMenuOpenId(null);
+                  setHeaderMenuOpen((v) => !v);
                 }}
-                className={`inline-flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-medium shadow-card transition md:gap-1.5 md:px-3 md:text-sm ${
-                  batchMode
-                    ? 'border-seal bg-seal text-white hover:bg-seal-hover'
-                    : 'border-paper-line bg-paper-card/95 text-brand hover:border-brand/40 hover:bg-paper-soft'
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border bg-paper-card/95 text-brand shadow-card transition hover:border-brand/40 hover:bg-paper-soft ${
+                  headerMenuOpen ? 'border-brand/50 bg-paper-soft' : 'border-paper-line'
                 }`}
               >
-                <CheckSquare className="h-4 w-4" />
-                <span>{batchMode ? '退出整理' : '批量整理'}</span>
+                {updatingAll ? (
+                  <RefreshCw className="h-4 w-4 animate-spin text-seal" aria-hidden="true" />
+                ) : (
+                  <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                )}
               </button>
-            )}
 
-            {onlineBookCount > 0 && !openFolderName && (
-              <button
-                type="button"
-                disabled={updatingAll}
-                onClick={() => void handleCheckAllUpdates()}
-                title="批量检查在线抓取书籍的新增章节"
-                className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-paper-line bg-paper-card/95 px-2.5 py-2 text-xs font-medium text-brand shadow-card transition hover:border-brand/40 hover:bg-paper-soft disabled:opacity-60 md:gap-1.5 md:px-3 md:text-sm"
-              >
-                <RefreshCw className={`h-4 w-4 text-seal ${updatingAll ? 'animate-spin' : ''}`} />
-                <span>{updatingAll ? '追更中...' : '一键追更'}</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setBackupModalOpen(true)}
-              title="本地备份包与 WebDAV 云同步"
-              className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-paper-line bg-paper-card/95 px-2.5 py-2 text-xs font-medium text-brand shadow-card transition hover:border-brand/40 hover:bg-paper-soft md:gap-1.5 md:px-3 md:text-sm"
-            >
-              <ShieldCheck className="h-4 w-4 text-seal" />
-              <span>备份同步</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={importing}
-              onClick={() => setImportModalOpen(true)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-brand px-3 py-2 text-xs font-medium text-paper shadow-sm transition hover:bg-brand-hover disabled:opacity-60 md:gap-1.5 md:px-3.5 md:text-sm"
-            >
-              <FilePlus2 className="h-4 w-4" />
-              <span>{importing ? '导入中...' : '导入本地书'}</span>
-            </button>
+              {headerMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="书架管理菜单"
+                  className="animate-fade-in absolute right-0 top-11 z-50 w-44 overflow-hidden rounded-2xl border border-paper-line bg-[#fffefa] py-1.5 shadow-float"
+                >
+                  {!openFolderName && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        openCreateFolderModal();
+                      }}
+                      className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-ink-800 transition hover:bg-paper-soft hover:text-brand"
+                    >
+                      <FolderPlus className="h-4 w-4 text-ink-500" aria-hidden="true" />
+                      <span>新建文件夹</span>
+                    </button>
+                  )}
+                  {books.length > 0 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        if (batchMode) {
+                          exitBatchMode();
+                        } else {
+                          setBatchMode(true);
+                          setSelectedBookIds(new Set());
+                        }
+                      }}
+                      className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-ink-800 transition hover:bg-paper-soft hover:text-brand"
+                    >
+                      <CheckSquare className="h-4 w-4 text-ink-500" aria-hidden="true" />
+                      <span>{batchMode ? '退出批量整理' : '批量整理书籍'}</span>
+                    </button>
+                  )}
+                  {onlineBookCount > 0 && !openFolderName && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={updatingAll}
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        void handleCheckAllUpdates();
+                      }}
+                      className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-ink-800 transition hover:bg-paper-soft hover:text-brand disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-4 w-4 text-seal ${updatingAll ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      <span>{updatingAll ? '正在检查追更...' : '一键追更'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setHeaderMenuOpen(false);
+                      setBackupModalOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-ink-800 transition hover:bg-paper-soft hover:text-brand"
+                  >
+                    <ShieldCheck className="h-4 w-4 text-ink-500" aria-hidden="true" />
+                    <span>备份同步</span>
+                  </button>
+                  <div className="my-1 h-px bg-paper-line/80 sm:hidden" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setHeaderMenuOpen(false);
+                      setViewMode(viewMode === 'grid' ? 'list' : 'grid');
+                    }}
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-ink-800 transition hover:bg-paper-soft hover:text-brand sm:hidden"
+                  >
+                    {viewMode === 'grid' ? (
+                      <List className="h-4 w-4 text-ink-500" aria-hidden="true" />
+                    ) : (
+                      <LayoutGrid className="h-4 w-4 text-ink-500" aria-hidden="true" />
+                    )}
+                    <span>{viewMode === 'grid' ? '切换列表视图' : '切换网格视图'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
         {/* 文件夹内面包屑与管理操作栏 */}
         {openFolderName && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-paper-line bg-paper-card/90 px-3.5 py-2.5 shadow-card">
+          <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-paper-line bg-paper-card/90 px-3.5 py-2.5 shadow-card">
             <div className="flex min-w-0 items-center gap-2">
               <button
                 type="button"
@@ -1238,7 +1312,7 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
                 <ArrowLeft className="h-3.5 w-3.5" />
                 <span>返回书架</span>
               </button>
-              <span className="truncate font-serif text-sm font-bold text-brand md:text-base">
+              <span className="truncate font-serif text-sm font-bold text-brand">
                 {openFolderName}
               </span>
               <span className="shrink-0 rounded-full bg-seal-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-seal">
@@ -1246,7 +1320,7 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => {
@@ -1256,7 +1330,7 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
                 className="inline-flex items-center gap-1 rounded-lg border border-paper-line bg-paper-card px-2.5 py-1 text-xs font-medium text-brand transition hover:border-brand/40 hover:bg-paper-soft"
               >
                 <FolderPlus className="h-3.5 w-3.5 text-seal" />
-                <span>添书入夹</span>
+                <span>添书</span>
               </button>
               <button
                 type="button"
@@ -1278,143 +1352,151 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
           </div>
         )}
 
-        {/* 主书架筛选胶囊 + 折叠/平铺切换 + 排序栏 */}
+        {/* 统一搜索、筛选与排序单行控制条 */}
         {(books.length > 0 || allFolders.length > 0) && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-            {!openFolderName ? (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { id: 'all', label: '全部' },
-                    { id: 'pinned', label: '置顶' },
-                    { id: 'novel', label: '小说' },
-                    { id: 'comic', label: '漫画' },
-                  ] as Array<{ id: ShelfFilterId; label: string }>
-                ).map((chip) => {
-                  const active = activeFilter === chip.id;
-                  return (
-                    <button
-                      key={chip.id}
-                      type="button"
-                      onClick={() => setActiveFilter(chip.id)}
-                      className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
-                        active
-                          ? 'border-brand bg-brand text-paper shadow-sm'
-                          : 'border-paper-line bg-paper-card/85 text-ink-600 hover:border-brand/40 hover:text-brand'
-                      }`}
-                    >
-                      {chip.label}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="text-xs text-ink-500">
-                {batchMode
-                  ? `批量整理中：点击书卡勾选（已选 ${selectedBookIds.size} 本）`
-                  : '支持点击书卡阅读，或开启「批量整理」移出/移动书籍'}
-              </div>
-            )}
-
-            <div className="flex items-center gap-2">
-              {!openFolderName && allFolders.length > 0 && activeFilter === 'all' && !query.trim() && (
+          <div className="mt-4 flex flex-col gap-2.5 md:flex-row md:items-center md:justify-between">
+            <div className="relative md:w-64">
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400"
+              />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="搜索书名、作者或文件夹..."
+                className="w-full rounded-xl border border-paper-line/90 bg-paper-card/90 py-2 pl-9 pr-8 text-xs text-ink-900 outline-none transition placeholder:text-ink-400 focus:border-brand/50 focus:bg-paper-card focus:ring-2 focus:ring-brand/10 sm:text-sm"
+              />
+              {query && (
                 <button
                   type="button"
-                  onClick={handleToggleCollapseFolders}
-                  title={collapseFolders ? '切换为平铺显示全部书籍' : '切换为文件夹折叠显示'}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium shadow-card transition ${
-                    collapseFolders
-                      ? 'border-brand/30 bg-paper-card text-brand hover:border-brand/50'
-                      : 'border-paper-line bg-paper-soft/80 text-ink-600 hover:text-brand'
-                  }`}
+                  aria-label="清空搜索"
+                  onClick={() => setQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-ink-400 hover:bg-paper-soft hover:text-brand"
                 >
-                  <Folder className="h-3 w-3 text-seal" />
-                  <span>{collapseFolders ? '文件夹折叠' : '平铺全部'}</span>
+                  <X className="h-3.5 w-3.5" />
                 </button>
               )}
-              <label className="inline-flex items-center gap-1 rounded-lg border border-paper-line bg-paper-card/85 px-2 py-1 text-xs text-ink-600 shadow-card">
-                <ArrowUpDown className="h-3 w-3 text-ink-400" />
-                <select
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as ShelfSortBy)}
-                  className="bg-transparent text-xs outline-none"
-                >
-                  <option value="recent">最近阅读</option>
-                  <option value="added">最近添加</option>
-                  <option value="progress">阅读进度</option>
-                  <option value="title">按书名</option>
-                </select>
-              </label>
+            </div>
+
+            <div className="no-scrollbar flex items-center justify-between gap-2 overflow-x-auto pb-0.5 md:justify-end">
+              {!openFolderName ? (
+                <div className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-paper-line/80 bg-paper-soft/55 p-0.5">
+                  {(
+                    [
+                      { id: 'all', label: '全部' },
+                      { id: 'pinned', label: '置顶' },
+                      { id: 'novel', label: '小说' },
+                      { id: 'comic', label: '漫画' },
+                    ] as Array<{ id: ShelfFilterId; label: string }>
+                  ).map((chip) => {
+                    const active = activeFilter === chip.id;
+                    return (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => setActiveFilter(chip.id)}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                          active
+                            ? 'bg-paper-card text-brand shadow-sm ring-1 ring-paper-line/80'
+                            : 'text-ink-500 hover:text-brand'
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="truncate text-xs text-ink-500">
+                  {batchMode ? `已选 ${selectedBookIds.size} 本` : '点击书卡阅读'}
+                </div>
+              )}
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                {!openFolderName && allFolders.length > 0 && activeFilter === 'all' && !query.trim() && (
+                  <button
+                    type="button"
+                    onClick={handleToggleCollapseFolders}
+                    title={collapseFolders ? '切换为平铺显示全部书籍' : '切换为文件夹折叠显示'}
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
+                      collapseFolders
+                        ? 'border-brand/30 bg-paper-card text-brand'
+                        : 'border-paper-line bg-paper-soft/75 text-ink-600 hover:text-brand'
+                    }`}
+                  >
+                    <Folder className="h-3.5 w-3.5 text-seal/85" aria-hidden="true" />
+                    <span className="hidden sm:inline">{collapseFolders ? '折叠夹' : '平铺'}</span>
+                  </button>
+                )}
+                <label className="inline-flex items-center gap-1 rounded-lg border border-paper-line bg-paper-card/90 px-2 py-1.5 text-xs text-ink-600">
+                  <ArrowUpDown className="h-3 w-3 text-ink-400" aria-hidden="true" />
+                  <select
+                    aria-label="书籍排序方式"
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as ShelfSortBy)}
+                    className="bg-transparent text-xs outline-none"
+                  >
+                    <option value="recent">最近阅读</option>
+                    <option value="added">最近添加</option>
+                    <option value="progress">阅读进度</option>
+                    <option value="title">按书名</option>
+                  </select>
+                </label>
+              </div>
             </div>
           </div>
         )}
 
-        {/* 顶部「继续阅读」聚焦 Hero Banner（仅主书架根目录且未开启批量整理时展示） */}
+        {/* 紧凑单行「继续阅读」聚焦条（把首屏主体空间留给书架封面） */}
         {featuredBook && !batchMode && (
-          <section className="relative mt-6 overflow-hidden rounded-2xl border border-paper-line bg-gradient-to-br from-[#fffefa] via-[#fbf7ee] to-[#f2eadb] p-5 shadow-soft md:p-6">
-            <div className="pointer-events-none absolute -right-12 -top-12 h-48 w-48 rounded-full bg-brand/[0.04]" />
-            <div className="pointer-events-none absolute -bottom-10 right-24 h-32 w-32 rounded-full bg-seal/[0.04]" />
-
-            <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center">
+          <section className="mt-4 rounded-2xl border border-paper-line/90 bg-gradient-to-r from-[#fffefa] via-[#fcf8f0] to-[#f6efe2] px-3.5 py-3 shadow-card transition hover:border-brand/30 sm:px-4 sm:py-3.5">
+            <div className="flex items-center gap-3.5">
               <button
                 type="button"
                 onClick={() => onOpenBook(featuredBook)}
-                className="group mx-auto w-28 shrink-0 focus:outline-none sm:mx-0 sm:w-[116px]"
+                className="group w-11 shrink-0 focus:outline-none sm:w-12"
               >
-                <BookCover book={featuredBook} className="aspect-[5/7] w-full" />
+                <BookCover book={featuredBook} hideBrandMark compact className="aspect-[5/7] w-full" />
               </button>
 
-              <div className="min-w-0 flex-1 text-center sm:text-left">
-                <div className="inline-flex items-center gap-1.5 rounded-full bg-seal-soft px-2.5 py-0.5 text-[11px] font-semibold text-seal">
-                  <span className="h-1.5 w-1.5 rounded-full bg-seal" />
-                  <span>最近阅读</span>
-                  {featuredBook.group && (
-                    <span className="text-ink-500">· {featuredBook.group}</span>
-                  )}
+              <button
+                type="button"
+                onClick={() => onOpenBook(featuredBook)}
+                className="min-w-0 flex-1 text-left focus:outline-none"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="shrink-0 rounded bg-seal-soft px-1.5 py-0.5 text-[10px] font-semibold text-seal">
+                    最近阅读
+                  </span>
+                  <h2 className="truncate font-serif text-sm font-bold text-brand sm:text-base">
+                    {featuredBook.title}
+                  </h2>
                 </div>
-
-                <h2 className="mt-2 truncate font-serif text-xl font-bold text-brand md:text-2xl">
-                  {featuredBook.title}
-                </h2>
-                <div className="mt-1 text-xs text-ink-500 md:text-sm">
-                  {featuredBook.author || '佚名'} · {ORIGIN_LABEL[featuredBook.origin]} ·{' '}
-                  {formatBookStats(featuredBook)}
+                <div className="mt-1 truncate text-xs text-ink-500">
+                  {featuredChapter}
                 </div>
-
-                <div className="mt-3 flex items-center justify-center gap-3 sm:justify-start">
-                  <div className="h-1.5 w-44 max-w-full overflow-hidden rounded-full bg-paper-deep/55 sm:w-60">
+                <div className="mt-1.5 flex items-center gap-2">
+                  <div className="h-1 flex-1 max-w-[180px] overflow-hidden rounded-full bg-paper-deep/50">
                     <div
                       className="h-full rounded-full bg-seal transition-all duration-300"
                       style={{ width: `${Math.max(featuredPct, featuredPct > 0 ? 3 : 0)}%` }}
                     />
                   </div>
-                  <span className="font-mono text-xs font-medium text-ink-600">{featuredPct}%</span>
+                  <span className="font-mono text-[11px] font-medium text-ink-500">
+                    {featuredPct}%
+                  </span>
                 </div>
-                <div className="mt-1.5 truncate text-xs text-ink-400">
-                  当前：{featuredChapter}
-                </div>
+              </button>
 
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5 sm:justify-start">
-                  <button
-                    type="button"
-                    onClick={() => onOpenBook(featuredBook)}
-                    className="inline-flex items-center gap-2 rounded-xl bg-brand px-5 py-2.5 text-sm font-medium text-paper shadow-sm transition hover:bg-brand-hover"
-                  >
-                    <BookOpen className="h-4 w-4" />
-                    <span>{featuredPct > 0 ? '继续阅读' : '开始阅读'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleExport(featuredBook, featuredBook.kind === 'comic' ? 'cbz' : 'epub')
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-paper-deep bg-paper-card px-4 py-2.5 text-sm font-medium text-brand transition hover:border-brand/40 hover:bg-paper-soft/60"
-                  >
-                    <Download className="h-4 w-4" />
-                    <span>{featuredBook.kind === 'comic' ? '导出 CBZ' : '导出 EPUB'}</span>
-                  </button>
-                </div>
-              </div>
+              <button
+                type="button"
+                onClick={() => onOpenBook(featuredBook)}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-brand px-3.5 py-2 text-xs font-medium text-paper shadow-sm transition hover:bg-brand-hover sm:px-4 sm:text-sm"
+              >
+                <BookOpen className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
+                <span>{featuredPct > 0 ? '继续' : '阅读'}</span>
+              </button>
             </div>
           </section>
         )}
@@ -1496,19 +1578,19 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
             )}
           </div>
         ) : viewMode === 'grid' ? (
-          <div className="mt-6">
+          <div className="mt-5">
             {(featuredBook || openFolderName || display.folderCards.length > 0) && (
               <div className="mb-3 flex items-center justify-between">
-                <h3 className="text-xs font-semibold uppercase tracking-widest text-ink-400">
+                <h3 className="text-[11px] font-semibold tracking-wider text-ink-400">
                   {openFolderName
-                    ? `夹内藏书（${display.visibleBooks.length}）`
+                    ? `夹内藏书 · ${display.visibleBooks.length}`
                     : display.mode === 'root' && display.folderCards.length > 0
-                      ? `文件夹 ${display.folderCards.length} · 散置书籍 ${display.visibleBooks.length}`
-                      : `全部藏书（${display.visibleBooks.length}）`}
+                      ? `文件夹 ${display.folderCards.length} · 书籍 ${display.visibleBooks.length}`
+                      : `全部藏书 · ${display.visibleBooks.length}`}
                 </h3>
               </div>
             )}
-            <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:gap-x-6 lg:grid-cols-4 xl:grid-cols-5">
+            <div className="grid grid-cols-3 gap-x-3.5 gap-y-5 sm:grid-cols-4 md:gap-x-5 lg:grid-cols-5 xl:grid-cols-6">
               {display.folderCards.map((card) => renderFolderGridCard(card))}
               {display.visibleBooks.map((book) => renderBookGridCard(book))}
             </div>
@@ -1589,7 +1671,7 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
                     onClick={() => (batchMode ? toggleBookSelected(book.id) : onOpenBook(book))}
                     className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
                   >
-                    <BookCover book={book} className="h-[68px] w-12 shrink-0" />
+                    <BookCover book={book} compact className="h-[68px] w-12 shrink-0" />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1 truncate font-serif text-base font-bold text-ink-900">
                         {book.pinned && <Pin className="h-3 w-3 shrink-0 text-seal" />}

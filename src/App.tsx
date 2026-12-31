@@ -255,28 +255,24 @@ export default function App() {
   return (
     <div className="flex h-full flex-col overflow-hidden text-ink-900 md:flex-row">
       {/* 桌面端温润宣纸浅色侧边栏 */}
-      <aside className="hidden w-[236px] shrink-0 flex-col border-r border-paper-line bg-[#f3ede2]/95 text-ink-900 backdrop-blur-sm md:flex">
-        <div className="flex items-center gap-3 px-5 pb-5 pt-6">
+      <aside className="hidden w-[224px] shrink-0 flex-col border-r border-paper-line/80 bg-[#f5efe4]/92 text-ink-900 backdrop-blur-sm md:flex">
+        <div className="flex items-center gap-3 px-5 pb-4 pt-6">
           <img
             src="/app-icon.png"
             alt="墨铸阅读"
-            className="h-10 w-10 shrink-0 rounded-xl shadow-soft ring-1 ring-paper-deep/50"
+            className="h-9 w-9 shrink-0 rounded-xl shadow-soft ring-1 ring-paper-deep/45"
           />
           <div className="min-w-0">
             <div className="font-serif text-[17px] font-bold leading-tight tracking-wider text-brand">
               墨铸阅读
             </div>
             <div className="mt-0.5 text-[11px] font-medium tracking-wide text-ink-400">
-              InkForge Reader
+              InkForge
             </div>
           </div>
         </div>
 
-        <div className="px-5 pb-2">
-          <div className="h-px w-full bg-paper-line/90" />
-        </div>
-
-        <nav className="flex-1 space-y-1 px-3 py-3">
+        <nav aria-label="主导航" className="flex-1 space-y-1 px-3 py-2">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -284,17 +280,21 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => setTab(item.id)}
                 className={`group relative flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition ${
                   active
-                    ? 'bg-paper-card font-semibold text-brand shadow-card ring-1 ring-paper-line/90'
+                    ? 'bg-paper-card font-semibold text-brand shadow-card ring-1 ring-paper-line/80'
                     : 'font-medium text-ink-600 hover:bg-paper-card/55 hover:text-brand'
                 }`}
               >
                 {active && (
-                  <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-seal" />
+                  <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-seal" />
                 )}
-                <Icon className={`h-[17px] w-[17px] transition ${active ? 'text-seal' : 'text-ink-400 group-hover:text-brand'}`} />
+                <Icon
+                  aria-hidden="true"
+                  className={`h-[17px] w-[17px] transition ${active ? 'text-seal' : 'text-ink-400 group-hover:text-brand'}`}
+                />
                 <span className="flex-1 text-left">{item.label}</span>
                 {item.badge !== undefined && (
                   <span
@@ -310,36 +310,35 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-3.5">
-          <div className="rounded-xl border border-paper-line/90 bg-paper-card/75 px-3.5 py-3 text-[11px] text-ink-500 shadow-card">
-            <div className="flex items-center gap-2 font-medium text-ink-700">
-              <span className={`h-2 w-2 rounded-full ${isTauri ? 'bg-jade' : 'bg-amber-500'}`} />
-              <span>{isTauri ? 'Tauri 原生抓取引擎' : 'Web 本地代理模式'}</span>
-            </div>
-            <div className="mt-1 text-ink-400">v1.2.0 · foliate-js EPUB 3</div>
+        <div className="px-4 py-3.5">
+          <div className="flex items-center justify-between border-t border-paper-line/70 pt-3 text-[11px] text-ink-400">
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${isTauri ? 'bg-jade' : 'bg-amber-500'}`}
+                title={isTauri ? 'Tauri 原生模式' : 'Web 本地代理模式'}
+              />
+              <span>v1.2.1</span>
+            </span>
+            <span className="text-[10px] text-ink-400/80">
+              {isTauri ? '桌面引擎' : '代理模式'}
+            </span>
           </div>
         </div>
       </aside>
 
-      {/* 移动端纤细毛玻璃顶部品牌栏 */}
-      <header className="safe-top sticky top-0 z-20 flex items-center justify-between border-b border-paper-line/80 bg-[#fffefa]/95 px-4 py-2.5 backdrop-blur-xl md:hidden">
-        <div className="flex items-center gap-2.5">
+      {/* 移动端纤细毛玻璃顶部栏 */}
+      <header className="safe-top sticky top-0 z-20 flex items-center justify-between border-b border-paper-line/65 bg-[#faf7f1]/90 px-4 py-2 backdrop-blur-xl md:hidden">
+        <div className="flex items-center gap-2">
           <img
             src="/app-icon.png"
             alt="墨铸阅读"
-            className="h-7 w-7 rounded-lg shadow-sm ring-1 ring-paper-deep/50"
+            className="h-6 w-6 rounded-md shadow-sm ring-1 ring-paper-deep/40"
           />
-          <span className="font-serif text-base font-bold tracking-wide text-brand">
+          <span className="font-serif text-[15px] font-bold tracking-wide text-brand">
             墨铸阅读
           </span>
         </div>
-        <span
-          className="inline-flex items-center gap-1.5 rounded-full bg-paper-soft/90 px-2.5 py-1 text-[10px] font-medium text-ink-600"
-          title={isTauri ? 'Tauri 原生模式' : 'Web 代理模式'}
-        >
-          <span className={`h-1.5 w-1.5 rounded-full ${isTauri ? 'bg-jade' : 'bg-amber-500'}`} />
-          <span>v1.2.0 · {isTauri ? '原生内核' : '代理模式'}</span>
-        </span>
+        <span className="font-mono text-[10px] text-ink-400">v1.2.1</span>
       </header>
 
       {/* 主工作区 */}
