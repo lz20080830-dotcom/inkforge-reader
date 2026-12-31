@@ -2,13 +2,23 @@ import { fetchFullCatalog, scrapeBook, type ContentMode } from './scraper';
 import { generateEpub } from './exporters';
 import { getScrapeSettings, subscribeScrapeSettings } from './scrapeSettings';
 import { recordDownloadHistory } from './downloadHistory';
+import {
+  clearOldScrapeCheckpoints,
+  deleteScrapeCheckpoint,
+  getScrapeCheckpoint,
+  saveScrapeCheckpoint,
+} from './storage';
+import { syncAndroidBackgroundTask } from './androidBridge';
 import type {
   BookRecord,
   CatalogResult,
+  ChapterContent,
   EncodingOption,
   ScrapeLogEntry,
   ScrapeProgress,
 } from '../types';
+
+const QUEUE_STORAGE_KEY = 'inkforge.downloadQueue.v1';
 
 export type QueueTaskStatus =
   | 'queued'
@@ -40,6 +50,30 @@ export interface DownloadTask {
   error?: string;
   resultBook?: BookRecord;
   createdAt: number;
+  /** 断点续传：当前已持久化缓存的章节数 */
+  cachedChaptersCount?: number;
+  /** 是否是从上次中断恢复的待续传任务 */
+  restoredFromCrash?: boolean;
+}
+
+interface PersistedQueueTask {
+  id: string;
+  title: string;
+  author?: string;
+  sourceUrl: string;
+  catalog: CatalogResult | null;
+  startChap: number;
+  endChap: number;
+  encoding: EncodingOption;
+  contentMode: ContentMode;
+  fetchCover: boolean;
+  applyPurify: boolean;
+  autoSortByNumber: boolean;
+  ruleId: string;
+  status: QueueTaskStatus;
+  progress: ScrapeProgress;
+  createdAt: number;
+  cachedChaptersCount?: number;
 }
 
 let tasks: DownloadTask[] = [];
@@ -48,18 +82,132 @@ const pausedFlags = new Map<string, boolean>();
 const listeners = new Set<() => void>();
 let completedHandler: ((book: BookRecord) => Promise<void> | void) | null = null;
 let autoStartedCount = 0;
+let queueInitialized = false;
+let lastNotifSyncAt = 0;
 
 function nowTime(): string {
   return new Date().toLocaleTimeString('zh-CN', { hour12: false });
 }
 
-function emit(): void {
+function persistQueueToStorage(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    // 仅持久化未完成（活跃/排队/暂停）的任务，且限制目录体积防 localStorage 配额超限
+    const toSave: PersistedQueueTask[] = tasks
+      .filter((t) => isQueueTaskActiveStatus(t.status))
+      .slice(0, 20)
+      .map((t) => ({
+        id: t.id,
+        title: t.title,
+        author: t.author,
+        sourceUrl: t.sourceUrl,
+        catalog: t.catalog && t.catalog.chapters.length <= 2500 ? t.catalog : null,
+        startChap: t.startChap,
+        endChap: t.endChap,
+        encoding: t.encoding,
+        contentMode: t.contentMode,
+        fetchCover: t.fetchCover,
+        applyPurify: t.applyPurify,
+        autoSortByNumber: t.autoSortByNumber,
+        ruleId: t.ruleId,
+        status: t.status,
+        progress: t.progress,
+        createdAt: t.createdAt,
+        cachedChaptersCount: t.cachedChaptersCount,
+      }));
+    localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(toSave));
+  } catch {
+    // 忽略配额异常
+  }
+}
+
+function syncForegroundNotification(force = false): void {
+  const now = Date.now();
+  if (!force && now - lastNotifSyncAt < 800) return;
+  lastNotifSyncAt = now;
+
+  const summary = getQueueSummary();
+  const hasRunning = tasks.some(
+    (t) => t.status === 'catalog' || t.status === 'running' || t.status === 'packing'
+  );
+  if (!hasRunning) {
+    syncAndroidBackgroundTask('download', false);
+    return;
+  }
+  const active = tasks.find(
+    (t) => t.status === 'running' || t.status === 'catalog' || t.status === 'packing'
+  );
+  const subtitle = active
+    ? `${active.title} · ${active.progress.done}/${active.progress.total || '?'} 章${
+        summary.queued > 0 ? `（另有 ${summary.queued} 本排队）` : ''
+      }`
+    : `后台下载 ${summary.running}/${summary.active} 本`;
+  syncAndroidBackgroundTask(
+    'download',
+    true,
+    '墨铸阅读 · 后台抓取中',
+    subtitle,
+    active?.progress.done || 0,
+    active?.progress.total || 0
+  );
+}
+
+function emit(persist = true): void {
+  if (persist) persistQueueToStorage();
+  syncForegroundNotification();
   for (const cb of listeners) {
     try {
       cb();
     } catch {
       // 忽略单个监听异常
     }
+  }
+}
+
+export function initDownloadQueue(): void {
+  if (queueInitialized) return;
+  queueInitialized = true;
+  void clearOldScrapeCheckpoints();
+
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const raw = localStorage.getItem(QUEUE_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as PersistedQueueTask[];
+    if (!Array.isArray(parsed) || parsed.length === 0) return;
+
+    const restored: DownloadTask[] = parsed
+      .filter((t) => t && t.id && t.sourceUrl)
+      .map((t) => ({
+        ...t,
+        status: 'paused',
+        restoredFromCrash: true,
+        progress: {
+          ...t.progress,
+          phase: 'paused',
+          currentTitle:
+            t.cachedChaptersCount && t.cachedChaptersCount > 0
+              ? `上次已缓存 ${t.cachedChaptersCount} 章，点击「继续」断点续传`
+              : '上次中断，点击「继续」恢复下载',
+        },
+        logs: [
+          {
+            time: nowTime(),
+            level: 'info',
+            message:
+              t.cachedChaptersCount && t.cachedChaptersCount > 0
+                ? `已恢复中断任务（含 ${t.cachedChaptersCount} 章本地断点缓存）`
+                : '已从上次会话恢复排队任务，点击继续即可开抓',
+          },
+        ],
+      }));
+
+    if (restored.length > 0) {
+      tasks = [...restored, ...tasks];
+      emit(false);
+    }
+  } catch {
+    // 忽略损坏的队列缓存
   }
 }
 
@@ -94,7 +242,11 @@ export function getActiveQueueCount(): number {
 
 export function getRunningQueueCount(): number {
   return tasks.filter(
-    (t) => t.status === 'catalog' || t.status === 'running' || t.status === 'paused' || t.status === 'packing'
+    (t) =>
+      t.status === 'catalog' ||
+      t.status === 'running' ||
+      t.status === 'packing' ||
+      (t.status === 'paused' && controllers.has(t.id))
   ).length;
 }
 
@@ -102,13 +254,17 @@ export function getQueueSummary(): {
   active: number;
   running: number;
   queued: number;
+  paused: number;
   done: number;
   avgPct: number;
   currentTitle: string;
 } {
   const activeTasks = tasks.filter((t) => isQueueTaskActiveStatus(t.status));
-  const runningTasks = activeTasks.filter((t) => t.status !== 'queued');
-  const queued = activeTasks.length - runningTasks.length;
+  const runningTasks = activeTasks.filter(
+    (t) => t.status === 'catalog' || t.status === 'running' || t.status === 'packing'
+  );
+  const pausedCount = activeTasks.filter((t) => t.status === 'paused').length;
+  const queued = activeTasks.filter((t) => t.status === 'queued').length;
   const done = tasks.filter((t) => t.status === 'done').length;
   let pctSum = 0;
   for (const t of runningTasks) {
@@ -121,22 +277,23 @@ export function getQueueSummary(): {
     active: activeTasks.length,
     running: runningTasks.length,
     queued,
+    paused: pausedCount,
     done,
     avgPct,
     currentTitle: primary?.title || '',
   };
 }
 
-function updateTask(id: string, patch: Partial<DownloadTask>): void {
+function updateTask(id: string, patch: Partial<DownloadTask>, persist = true): void {
   tasks = tasks.map((t) => (t.id === id ? { ...t, ...patch } : t));
-  emit();
+  emit(persist);
 }
 
 function appendTaskLog(id: string, entry: ScrapeLogEntry): void {
   tasks = tasks.map((t) =>
     t.id === id ? { ...t, logs: [...t.logs.slice(-79), entry] } : t
   );
-  emit();
+  emit(false);
 }
 
 function pumpQueue(): void {
@@ -183,6 +340,7 @@ async function runTask(taskId: string): Promise<void> {
       updateTask(taskId, {
         status: 'catalog',
         error: undefined,
+        restoredFromCrash: false,
         progress: {
           phase: 'catalog',
           done: 0,
@@ -221,8 +379,11 @@ async function runTask(taskId: string): Promise<void> {
       catalog = parsed;
       resolvedRuleId = parsed.ruleId || initialTask.ruleId;
       resolvedRuleName = parsed.ruleName;
-      startChap = 1;
-      endChap = parsed.chapters.length;
+      startChap = initialTask.startChap > 1 ? Math.min(initialTask.startChap, parsed.chapters.length) : 1;
+      endChap =
+        initialTask.endChap > 1
+          ? Math.min(initialTask.endChap, parsed.chapters.length)
+          : parsed.chapters.length;
       updateTask(taskId, {
         catalog: parsed,
         title: parsed.title || initialTask.title,
@@ -233,12 +394,14 @@ async function runTask(taskId: string): Promise<void> {
     }
 
     const totalTargets = Math.max(1, endChap - startChap + 1);
+    // 先同步置为 running，避免在异步读取断点前并发入队重复拉起超额任务
     updateTask(taskId, {
       status: 'running',
       error: undefined,
+      restoredFromCrash: false,
       progress: {
         phase: 'chapters',
-        done: 0,
+        done: initialTask.cachedChaptersCount || 0,
         total: totalTargets,
         failed: 0,
         currentTitle: '准备抓取章节...',
@@ -246,6 +409,46 @@ async function runTask(taskId: string): Promise<void> {
       },
     });
 
+    // 加载该任务的断点缓存（若有）
+    const resumeMap = new Map<number, ChapterContent>();
+    try {
+      const checkpoint = await getScrapeCheckpoint(taskId);
+      if (
+        checkpoint &&
+        checkpoint.sourceUrl === initialTask.sourceUrl &&
+        checkpoint.startChap === startChap &&
+        checkpoint.endChap === endChap &&
+        Array.isArray(checkpoint.chapters)
+      ) {
+        for (const item of checkpoint.chapters) {
+          resumeMap.set(item.offset, item.chapter);
+        }
+      }
+    } catch {
+      // 忽略断点读取失败
+    }
+
+    if (ctrl.signal.aborted) {
+      updateTask(taskId, { status: 'cancelled' });
+      return;
+    }
+
+    if (resumeMap.size > 0) {
+      updateTask(taskId, {
+        cachedChaptersCount: resumeMap.size,
+        progress: {
+          phase: 'chapters',
+          done: resumeMap.size,
+          total: totalTargets,
+          failed: 0,
+          currentTitle: `断点续传中（已跳过 ${resumeMap.size} 章）...`,
+          speedCharsPerSec: 0,
+        },
+      });
+    }
+
+    const isComicMode =
+      initialTask.contentMode === 'comic' || catalog.kind === 'comic';
     const book = await scrapeBook(catalog, {
       url: catalog.url,
       ruleId: initialTask.ruleId === 'auto' ? catalog.ruleId : initialTask.ruleId,
@@ -258,12 +461,26 @@ async function runTask(taskId: string): Promise<void> {
       endIndex: Math.min(catalog.chapters.length - 1, endChap - 1),
       fetchCover: initialTask.fetchCover,
       applyPurify: initialTask.applyPurify,
+      resumeChapters: resumeMap.size > 0 ? resumeMap : undefined,
+      onCheckpoint: (completed) => {
+        updateTask(taskId, { cachedChaptersCount: completed.length }, true);
+        void saveScrapeCheckpoint({
+          id: taskId,
+          sourceUrl: initialTask.sourceUrl,
+          title: catalog?.title || initialTask.title,
+          kind: isComicMode ? 'comic' : 'novel',
+          startChap,
+          endChap,
+          chapters: completed,
+          updatedAt: Date.now(),
+        });
+      },
       onLog: (entry) => appendTaskLog(taskId, entry),
       onProgress: (p) => {
         lastFailedChapters = p.failed;
         const nextStatus: QueueTaskStatus =
           p.phase === 'paused' ? 'paused' : p.phase === 'cancelled' ? 'cancelled' : 'running';
-        updateTask(taskId, { status: nextStatus, progress: p });
+        updateTask(taskId, { status: nextStatus, progress: p }, false);
       },
       signal: ctrl.signal,
       isPaused: () => Boolean(pausedFlags.get(taskId)),
@@ -297,11 +514,15 @@ async function runTask(taskId: string): Promise<void> {
       await completedHandler(readyBook);
     }
 
+    // 全部成功后清理该任务的断点缓存
+    void deleteScrapeCheckpoint(taskId);
+
     updateTask(taskId, {
       status: 'done',
       resultBook: readyBook,
       title: readyBook.title,
       author: readyBook.author,
+      cachedChaptersCount: 0,
       progress: {
         phase: 'done',
         done: readyBook.chapters.length,
@@ -343,7 +564,7 @@ async function runTask(taskId: string): Promise<void> {
         progress: {
           ...(current?.progress ?? initialTask.progress),
           phase: 'cancelled',
-          currentTitle: '已取消',
+          currentTitle: '已取消（已缓存进度可点重试续传）',
         },
       });
       recordDownloadHistory({
@@ -395,6 +616,7 @@ async function runTask(taskId: string): Promise<void> {
   } finally {
     controllers.delete(taskId);
     pausedFlags.delete(taskId);
+    syncForegroundNotification(true);
     pumpQueue();
   }
 }
@@ -525,17 +747,18 @@ export function moveQueueTask(id: string, direction: 'up' | 'down' | 'top'): voi
 
 export function retryQueueTask(id: string): void {
   const target = tasks.find((t) => t.id === id);
-  if (!target || (target.status !== 'error' && target.status !== 'cancelled')) return;
+  if (!target || (target.status !== 'error' && target.status !== 'cancelled' && target.status !== 'paused')) return;
   const reset: DownloadTask = {
     ...target,
     status: 'queued',
     error: undefined,
+    restoredFromCrash: false,
     progress: {
       phase: 'idle',
-      done: 0,
+      done: target.cachedChaptersCount || 0,
       total: target.catalog ? Math.max(1, target.endChap - target.startChap + 1) : 0,
       failed: 0,
-      currentTitle: '等待重试...',
+      currentTitle: target.cachedChaptersCount ? '等待断点续传...' : '等待重试...',
       speedCharsPerSec: 0,
     },
   };
@@ -543,11 +766,33 @@ export function retryQueueTask(id: string): void {
   insertTaskInOrder(reset);
 }
 
+export function resumeAllPausedTasks(): number {
+  let resumed = 0;
+  for (const t of [...tasks]) {
+    if (t.status === 'paused') {
+      if (controllers.has(t.id)) {
+        pausedFlags.set(t.id, false);
+        updateTask(t.id, { status: 'running' });
+      } else {
+        retryQueueTask(t.id);
+      }
+      resumed++;
+    }
+  }
+  return resumed;
+}
+
 export function togglePauseQueueTask(id: string): void {
+  const task = tasks.find((t) => t.id === id);
+  if (!task) return;
+  // 若该任务是重启恢复的暂停任务（没有活跃 controller），点继续时直接重新入队断点续传
+  if (task.status === 'paused' && !controllers.has(id)) {
+    retryQueueTask(id);
+    return;
+  }
   const current = Boolean(pausedFlags.get(id));
   pausedFlags.set(id, !current);
-  const task = tasks.find((t) => t.id === id);
-  if (task && (task.status === 'running' || task.status === 'paused')) {
+  if (task.status === 'running' || task.status === 'paused') {
     updateTask(id, { status: !current ? 'paused' : 'running' });
   }
 }
@@ -558,7 +803,7 @@ export function cancelQueueTask(id: string): void {
     ctrl.abort();
   } else {
     const task = tasks.find((t) => t.id === id);
-    if (task && task.status === 'queued') {
+    if (task && (task.status === 'queued' || task.status === 'paused')) {
       updateTask(id, {
         status: 'cancelled',
         progress: { ...task.progress, phase: 'cancelled', currentTitle: '已取消' },
@@ -573,12 +818,17 @@ export function removeQueueTask(id: string): void {
   if (ctrl) ctrl.abort();
   controllers.delete(id);
   pausedFlags.delete(id);
+  void deleteScrapeCheckpoint(id);
   tasks = tasks.filter((t) => t.id !== id);
   emit();
   pumpQueue();
 }
 
 export function clearFinishedQueueTasks(): void {
+  const removed = tasks.filter((t) => !isQueueTaskActiveStatus(t.status));
+  for (const t of removed) {
+    void deleteScrapeCheckpoint(t.id);
+  }
   tasks = tasks.filter((t) => isQueueTaskActiveStatus(t.status));
   emit();
 }

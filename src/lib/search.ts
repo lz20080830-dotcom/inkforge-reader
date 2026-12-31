@@ -38,6 +38,8 @@ export interface BuiltSearchRequest {
   contentType?: string;
   encoding: EncodingOption;
   referer: string;
+  headers?: Record<string, string>;
+  skipCookies?: boolean;
 }
 
 const BUILTIN_SEARCH_SOURCES: SearchableSource[] = (
@@ -155,6 +157,7 @@ export function buildLegadoSearchRequest(
   keyword: string,
   page = 1
 ): BuiltSearchRequest {
+  const skipCookies = /\{\{cookie\.removeCookie\(/i.test(searchUrlTemplate);
   let raw = searchUrlTemplate
     .trim()
     .replace(/^\{\{cookie\.removeCookie\([^}]*\)\}\}\s*/i, '')
@@ -202,6 +205,19 @@ export function buildLegadoSearchRequest(
           : 'application/x-www-form-urlencoded';
   }
 
+  let headers: Record<string, string> | undefined;
+  if (opts.headers && typeof opts.headers === 'object') {
+    const cleanHeaders: Record<string, string> = {};
+    for (const [k, v] of Object.entries(opts.headers as Record<string, unknown>)) {
+      if (typeof v === 'string' && k.trim()) {
+        cleanHeaders[k.trim()] = v;
+      }
+    }
+    if (Object.keys(cleanHeaders).length > 0) {
+      headers = cleanHeaders;
+    }
+  }
+
   return {
     url: finalUrl,
     method,
@@ -209,6 +225,8 @@ export function buildLegadoSearchRequest(
     contentType,
     encoding: useGbk ? 'gb18030' : 'auto',
     referer: baseUrl,
+    headers,
+    skipCookies,
   };
 }
 
@@ -637,6 +655,8 @@ export async function searchBooksAcrossSources(
                 method: req.method,
                 body: req.body,
                 contentType: req.contentType,
+                headers: req.headers,
+                skipCookies: req.skipCookies,
                 retries: 0,
                 timeoutMs,
                 signal,

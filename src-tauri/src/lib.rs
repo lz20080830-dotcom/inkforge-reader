@@ -1,13 +1,20 @@
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use encoding_rs::{Encoding, GB18030, UTF_8};
-use reqwest::header::{ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, HeaderMap, HeaderValue, REFERER, USER_AGENT};
+use reqwest::header::{
+    HeaderMap, HeaderName, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, REFERER, USER_AGENT,
+};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 const DEFAULT_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+
+static POOLED_COOKIE_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static POOLED_PLAIN_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,15 +45,24 @@ pub struct SaveFileResult {
     cancelled: bool,
 }
 
-fn build_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebDavResult {
+    status: u16,
+    ok: bool,
+    content_type: String,
+    body_text: String,
+    body_base64: Option<String>,
+}
+
+fn build_pooled_client(enable_cookies: bool) -> Result<reqwest::Client, String> {
     let mut headers = HeaderMap::new();
-    headers.insert(
-        USER_AGENT,
-        HeaderValue::from_static(DEFAULT_UA),
-    );
+    headers.insert(USER_AGENT, HeaderValue::from_static(DEFAULT_UA));
     headers.insert(
         ACCEPT,
-        HeaderValue::from_static("text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"),
+        HeaderValue::from_static(
+            "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        ),
     );
     headers.insert(
         ACCEPT_LANGUAGE,
@@ -55,11 +71,91 @@ fn build_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
 
     reqwest::Client::builder()
         .default_headers(headers)
+        .cookie_store(enable_cookies)
+        .pool_max_idle_per_host(16)
+        .pool_idle_timeout(Duration::from_secs(60))
+        .tcp_keepalive(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::limited(10))
-        .timeout(Duration::from_secs(timeout_secs))
         .connect_timeout(Duration::from_secs(15))
         .build()
         .map_err(|e| format!("初始化网络客户端失败: {e}"))
+}
+
+fn get_shared_client(use_cookies: bool) -> Result<&'static reqwest::Client, String> {
+    let slot = if use_cookies {
+        &POOLED_COOKIE_CLIENT
+    } else {
+        &POOLED_PLAIN_CLIENT
+    };
+    if let Some(client) = slot.get() {
+        return Ok(client);
+    }
+    let created = build_pooled_client(use_cookies)?;
+    let _ = slot.set(created);
+    slot.get()
+        .ok_or_else(|| "获取共享网络客户端失败".to_string())
+}
+
+fn detect_client_redirect_url(html: &str, base_url: &str) -> Option<String> {
+    // 仅对短跳转页检测 <meta http-equiv="refresh"> 或简单 JS location 跳转，避免误伤正文
+    if html.len() > 24_576 {
+        return None;
+    }
+    let lower = html.to_ascii_lowercase();
+    if let Some(pos) = lower.find("http-equiv") {
+        let slice = &html[pos..html.len().min(pos + 512)];
+        let slice_lower = slice.to_ascii_lowercase();
+        if slice_lower.contains("refresh") {
+            if let Some(u_pos) = slice_lower.find("url=") {
+                let raw = slice[u_pos + 4..].trim_start();
+                let candidate: String = raw
+                    .trim_start_matches(|c| c == '"' || c == '\'')
+                    .chars()
+                    .take_while(|c| !matches!(c, '"' | '\'' | '>' | ' ' | '\r' | '\n'))
+                    .collect();
+                if !candidate.is_empty() && !candidate.starts_with("javascript:") {
+                    if let Ok(base) = reqwest::Url::parse(base_url) {
+                        if let Ok(resolved) = base.join(&candidate) {
+                            if resolved.as_str() != base_url {
+                                return Some(resolved.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if html.len() < 4096 {
+        for marker in [
+            "window.location.href=",
+            "window.location.href =",
+            "location.href=",
+            "location.href =",
+            "location.replace(",
+            "window.location.replace(",
+        ] {
+            if let Some(pos) = lower.find(marker) {
+                let after = html[pos + marker.len()..].trim_start();
+                let quote = after.chars().next()?;
+                if quote == '"' || quote == '\'' {
+                    let rest = &after[quote.len_utf8()..];
+                    if let Some(end) = rest.find(quote) {
+                        let candidate = rest[..end].trim();
+                        if !candidate.is_empty() && !candidate.starts_with("javascript:") {
+                            if let Ok(base) = reqwest::Url::parse(base_url) {
+                                if let Ok(resolved) = base.join(candidate) {
+                                    if resolved.as_str() != base_url {
+                                        return Some(resolved.to_string());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 fn normalize_encoding_label(raw: &str) -> &'static Encoding {
@@ -235,54 +331,80 @@ async fn native_fetch_html(
     body: Option<String>,
     content_type: Option<String>,
     timeout_secs: Option<u64>,
+    headers: Option<HashMap<String, String>>,
+    skip_cookies: Option<bool>,
 ) -> Result<FetchHtmlResult, String> {
     let effective_timeout = timeout_secs.unwrap_or(25).clamp(3, 60);
-    let client = build_client(effective_timeout)?;
-    let expanded_url = expand_gbk_placeholders(&url);
+    let client = get_shared_client(!skip_cookies.unwrap_or(false))?;
+    let mut current_url = expand_gbk_placeholders(&url);
+    let mut current_referer = referer;
     let is_post = method
         .as_deref()
         .map(|m| m.eq_ignore_ascii_case("POST"))
         .unwrap_or(false);
 
-    let mut req = if is_post {
-        let expanded_body = body.as_deref().map(expand_gbk_placeholders).unwrap_or_default();
-        let ct = content_type
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or("application/x-www-form-urlencoded");
-        client
-            .post(&expanded_url)
-            .header(CONTENT_TYPE, ct)
-            .body(expanded_body)
-    } else {
-        client.get(&expanded_url)
-    };
-    if let Some(ref_val) = referer.as_deref().filter(|s| !s.trim().is_empty()) {
-        req = req.header(REFERER, ref_val);
+    for hop in 0..=2u8 {
+        let mut req = if is_post && hop == 0 {
+            let expanded_body = body.as_deref().map(expand_gbk_placeholders).unwrap_or_default();
+            let ct = content_type
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("application/x-www-form-urlencoded");
+            client
+                .post(&current_url)
+                .header(CONTENT_TYPE, ct)
+                .body(expanded_body)
+        } else {
+            client.get(&current_url)
+        };
+        req = req.timeout(Duration::from_secs(effective_timeout));
+        if let Some(ref_val) = current_referer.as_deref().filter(|s| !s.trim().is_empty()) {
+            req = req.header(REFERER, ref_val);
+        }
+        if let Some(ref extra_headers) = headers {
+            for (k, v) in extra_headers {
+                if let (Ok(name), Ok(val)) = (
+                    HeaderName::from_bytes(k.trim().as_bytes()),
+                    HeaderValue::from_str(v.trim()),
+                ) {
+                    req = req.header(name, val);
+                }
+            }
+        }
+
+        let resp = req.send().await.map_err(|e| diagnose_network_error(&e))?;
+        let status = resp.status().as_u16();
+        let final_url = resp.url().to_string();
+        let resp_ct = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+
+        let bytes = resp.bytes().await.map_err(|e| format!("读取响应内容失败: {e}"))?;
+        let (html, detected_encoding) = decode_html_bytes(&bytes, &resp_ct, encoding_hint.as_deref());
+
+        if status < 400 && hop < 2 {
+            if let Some(next_url) = detect_client_redirect_url(&html, &final_url) {
+                current_referer = Some(final_url);
+                current_url = next_url;
+                continue;
+            }
+        }
+
+        let error_hint = diagnose_error(status, &html);
+        return Ok(FetchHtmlResult {
+            status,
+            final_url,
+            content_type: resp_ct,
+            detected_encoding,
+            html,
+            error_hint,
+        });
     }
 
-    let resp = req.send().await.map_err(|e| diagnose_network_error(&e))?;
-    let status = resp.status().as_u16();
-    let final_url = resp.url().to_string();
-    let content_type = resp
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_string();
-
-    let bytes = resp.bytes().await.map_err(|e| format!("读取响应内容失败: {e}"))?;
-    let (html, detected_encoding) = decode_html_bytes(&bytes, &content_type, encoding_hint.as_deref());
-    let error_hint = diagnose_error(status, &html);
-
-    Ok(FetchHtmlResult {
-        status,
-        final_url,
-        content_type,
-        detected_encoding,
-        html,
-        error_hint,
-    })
+    Err("客户端跳转次数过多".to_string())
 }
 
 fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
@@ -306,8 +428,8 @@ async fn native_fetch_binary(
     url: String,
     referer: Option<String>,
 ) -> Result<FetchBinaryResult, String> {
-    let client = build_client(25)?;
-    let mut req = client.get(&url);
+    let client = get_shared_client(true)?;
+    let mut req = client.get(&url).timeout(Duration::from_secs(25));
     if let Some(ref_val) = referer.as_deref().filter(|s| !s.trim().is_empty()) {
         req = req.header(REFERER, ref_val);
     }
@@ -478,6 +600,78 @@ async fn native_save_file(
     })
 }
 
+#[tauri::command]
+async fn native_webdav_request(
+    url: String,
+    method: String,
+    username: Option<String>,
+    password: Option<String>,
+    body_base64: Option<String>,
+    body_text: Option<String>,
+    content_type: Option<String>,
+    depth: Option<String>,
+    response_as_base64: Option<bool>,
+    timeout_secs: Option<u64>,
+) -> Result<WebDavResult, String> {
+    let effective_timeout = timeout_secs.unwrap_or(60).clamp(5, 180);
+    let client = get_shared_client(false)?;
+    let http_method = reqwest::Method::from_bytes(method.trim().to_ascii_uppercase().as_bytes())
+        .map_err(|_| format!("不支持的 WebDAV 方法: {method}"))?;
+
+    let mut req = client
+        .request(http_method, &url)
+        .timeout(Duration::from_secs(effective_timeout));
+
+    if let Some(user) = username.as_deref().filter(|s| !s.is_empty()) {
+        req = req.basic_auth(user, password.as_deref());
+    }
+    if let Some(d) = depth.as_deref().filter(|s| !s.trim().is_empty()) {
+        req = req.header("Depth", d.trim());
+    }
+    if let Some(ct) = content_type.as_deref().filter(|s| !s.trim().is_empty()) {
+        req = req.header(CONTENT_TYPE, ct.trim());
+    }
+    if let Some(b64) = body_base64.as_deref() {
+        let raw = BASE64_STANDARD
+            .decode(b64.trim())
+            .map_err(|e| format!("编码 WebDAV 上传数据失败: {e}"))?;
+        req = req.body(raw);
+    } else if let Some(txt) = body_text {
+        req = req.body(txt);
+    }
+
+    let resp = req.send().await.map_err(|e| diagnose_network_error(&e))?;
+    let status = resp.status().as_u16();
+    let ok = resp.status().is_success();
+    let resp_ct = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+
+    let bytes = resp.bytes().await.map_err(|e| format!("读取 WebDAV 响应失败: {e}"))?;
+    if response_as_base64.unwrap_or(false) {
+        let b64 = BASE64_STANDARD.encode(&bytes);
+        return Ok(WebDavResult {
+            status,
+            ok,
+            content_type: resp_ct,
+            body_text: String::new(),
+            body_base64: Some(b64),
+        });
+    }
+
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    Ok(WebDavResult {
+        status,
+        ok,
+        content_type: resp_ct,
+        body_text: text,
+        body_base64: None,
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -488,7 +682,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             native_fetch_html,
             native_fetch_binary,
-            native_save_file
+            native_save_file,
+            native_webdav_request
         ])
         .run(tauri::generate_context!())
         .expect("启动墨铸阅读 Tauri 应用失败");

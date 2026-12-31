@@ -7,6 +7,70 @@ const PORT = Number(process.env.PORT || 3456);
 const DEFAULT_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
+const httpAgent = new http.Agent({ keepAlive: true, maxSockets: 32, keepAliveMsecs: 30_000 });
+const httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 32, keepAliveMsecs: 30_000 });
+const hostCookieJar = new Map<string, Map<string, string>>();
+
+function storeSetCookies(hostname: string, setCookieHeaders?: string | string[]) {
+  if (!setCookieHeaders) return;
+  const list = Array.isArray(setCookieHeaders) ? setCookieHeaders : [setCookieHeaders];
+  let jar = hostCookieJar.get(hostname);
+  if (!jar) {
+    jar = new Map<string, string>();
+    hostCookieJar.set(hostname, jar);
+  }
+  for (const raw of list) {
+    const first = raw.split(';')[0]?.trim();
+    if (!first) continue;
+    const eq = first.indexOf('=');
+    if (eq <= 0) continue;
+    const k = first.slice(0, eq).trim();
+    const v = first.slice(eq + 1).trim();
+    if (k) jar.set(k, v);
+  }
+  if (hostCookieJar.size > 300) {
+    const firstKey = hostCookieJar.keys().next().value;
+    if (firstKey) hostCookieJar.delete(firstKey);
+  }
+}
+
+function getCookieHeader(hostname: string): string | undefined {
+  const jar = hostCookieJar.get(hostname);
+  if (!jar || jar.size === 0) return undefined;
+  return Array.from(jar.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ');
+}
+
+function detectClientRedirect(html: string, baseUrl: string): string | null {
+  if (html.length > 24576) return null;
+  const metaMatch = html.match(
+    /<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]+content\s*=\s*["'][^"']*url\s*=\s*([^"';>\s]+)/i
+  );
+  if (metaMatch?.[1] && !/^javascript:/i.test(metaMatch[1])) {
+    try {
+      const next = new URL(metaMatch[1], baseUrl).toString();
+      if (next !== baseUrl) return next;
+    } catch {
+      // ignore
+    }
+  }
+  if (html.length < 4096) {
+    const jsMatch = html.match(
+      /(?:window\.)?location(?:\.href\s*=|\s*\.replace\s*\()\s*["']([^"']+)["']/i
+    );
+    if (jsMatch?.[1] && !/^javascript:/i.test(jsMatch[1])) {
+      try {
+        const next = new URL(jsMatch[1], baseUrl).toString();
+        if (next !== baseUrl) return next;
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return null;
+}
+
 function normalizeEncoding(raw: string): string {
   const lower = raw.trim().toLowerCase();
   if (['gbk', 'gb2312', 'gb18030', 'cp936', 'x-gbk', 'gb_2312'].includes(lower)) {
@@ -130,7 +194,14 @@ function fetchRaw(
   targetUrl: string,
   referer?: string,
   redirectsLeft = 8,
-  options?: { method?: string; body?: string; contentType?: string; timeoutMs?: number }
+  options?: {
+    method?: string;
+    body?: string | Buffer;
+    contentType?: string;
+    timeoutMs?: number;
+    headers?: Record<string, string>;
+    skipCookies?: boolean;
+  }
 ): Promise<{ status: number; finalUrl: string; contentType: string; buffer: Buffer }> {
   return new Promise((resolve, reject) => {
     let parsed: URL;
@@ -142,15 +213,22 @@ function fetchRaw(
     }
 
     const method = (options?.method || 'GET').toUpperCase();
-    const isPost = method === 'POST';
-    const postPayload = isPost ? Buffer.from(options?.body || '', 'utf-8') : null;
-    const timeoutMs = Math.max(3000, Math.min(60000, options?.timeoutMs || 25000));
+    const hasBody = options?.body !== undefined && options?.body !== null;
+    const payload = hasBody
+      ? Buffer.isBuffer(options?.body)
+        ? options.body
+        : Buffer.from(options?.body || '', 'utf-8')
+      : null;
+    const timeoutMs = Math.max(3000, Math.min(180000, options?.timeoutMs || 25000));
+    const useCookies = !options?.skipCookies;
+    const cookieHeader = useCookies ? getCookieHeader(parsed.hostname) : undefined;
 
     const client = parsed.protocol === 'https:' ? https : http;
     const req = client.request(
       parsed,
       {
         method,
+        agent: parsed.protocol === 'https:' ? httpsAgent : httpAgent,
         timeout: timeoutMs,
         headers: {
           'User-Agent': DEFAULT_UA,
@@ -158,15 +236,20 @@ function fetchRaw(
           'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
           'Accept-Encoding': 'gzip, deflate, br',
           ...(referer ? { Referer: referer } : {}),
-          ...(isPost && postPayload
+          ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+          ...(payload
             ? {
                 'Content-Type': options?.contentType || 'application/x-www-form-urlencoded',
-                'Content-Length': String(postPayload.length),
+                'Content-Length': String(payload.length),
               }
             : {}),
+          ...(options?.headers || {}),
         },
       },
       (res) => {
+        if (useCookies) {
+          storeSetCookies(parsed.hostname, res.headers['set-cookie']);
+        }
         const status = res.statusCode || 0;
         const location = res.headers.location;
         if (location && [301, 302, 303, 307, 308].includes(status) && redirectsLeft > 0) {
@@ -174,6 +257,8 @@ function fetchRaw(
           const nextUrl = new URL(location, targetUrl).toString();
           fetchRaw(nextUrl, referer || targetUrl, redirectsLeft - 1, {
             timeoutMs,
+            headers: options?.headers,
+            skipCookies: options?.skipCookies,
             method: status === 307 || status === 308 ? method : 'GET',
             body: status === 307 || status === 308 ? options?.body : undefined,
             contentType: status === 307 || status === 308 ? options?.contentType : undefined,
@@ -212,7 +297,7 @@ function fetchRaw(
       }
       reject(new Error(`网络请求失败: ${msg}`));
     });
-    if (postPayload) req.write(postPayload);
+    if (payload) req.write(payload);
     req.end();
   });
 }
@@ -282,6 +367,8 @@ const server = http.createServer(async (req, res) => {
     let body: string | undefined;
     let contentType: string | undefined;
     let timeoutMs: number | undefined;
+    let headers: Record<string, string> | undefined;
+    let skipCookies = false;
 
     if (req.method === 'POST') {
       try {
@@ -294,6 +381,10 @@ const server = http.createServer(async (req, res) => {
         body = typeof payload.body === 'string' ? payload.body : undefined;
         contentType = typeof payload.contentType === 'string' ? payload.contentType : undefined;
         timeoutMs = typeof payload.timeoutMs === 'number' ? payload.timeoutMs : undefined;
+        if (payload.headers && typeof payload.headers === 'object') {
+          headers = payload.headers as Record<string, string>;
+        }
+        skipCookies = Boolean(payload.skipCookies);
       } catch {
         sendJson(res, 400, { error: '请求体 JSON 解析失败' });
         return;
@@ -305,22 +396,84 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     try {
-      const expandedUrl = expandGbkPlaceholders(target);
+      let currentUrl = expandGbkPlaceholders(target);
+      let currentReferer = referer;
       const expandedBody = body ? expandGbkPlaceholders(body) : undefined;
-      const raw = await fetchRaw(expandedUrl, referer, 8, {
+      let raw = await fetchRaw(currentUrl, currentReferer, 8, {
         method,
         body: expandedBody,
         contentType,
         timeoutMs,
+        headers,
+        skipCookies,
       });
-      const { html, encoding } = decodeBuffer(raw.buffer, raw.contentType, encodingHint);
+      let decoded = decodeBuffer(raw.buffer, raw.contentType, encodingHint);
+      for (let hop = 0; hop < 2 && raw.status < 400; hop++) {
+        const nextUrl = detectClientRedirect(decoded.html, raw.finalUrl);
+        if (!nextUrl) break;
+        currentReferer = raw.finalUrl;
+        currentUrl = nextUrl;
+        raw = await fetchRaw(currentUrl, currentReferer, 8, {
+          method: 'GET',
+          timeoutMs,
+          headers,
+          skipCookies,
+        });
+        decoded = decodeBuffer(raw.buffer, raw.contentType, encodingHint);
+      }
       sendJson(res, 200, {
         status: raw.status,
         finalUrl: raw.finalUrl,
         contentType: raw.contentType,
-        detectedEncoding: encoding,
-        html,
-        errorHint: diagnoseError(raw.status, html),
+        detectedEncoding: decoded.encoding,
+        html: decoded.html,
+        errorHint: diagnoseError(raw.status, decoded.html),
+      });
+    } catch (err) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (reqUrl.pathname === '/api/webdav' && req.method === 'POST') {
+    try {
+      const rawJson = await readRequestBody(req);
+      const payload = JSON.parse(rawJson || '{}') as Record<string, unknown>;
+      const target = typeof payload.url === 'string' ? payload.url : '';
+      const method = typeof payload.method === 'string' ? payload.method : 'PROPFIND';
+      if (!target) {
+        sendJson(res, 400, { error: '缺少 WebDAV url 参数' });
+        return;
+      }
+      const extraHeaders: Record<string, string> = {};
+      if (typeof payload.username === 'string' && payload.username) {
+        const pass = typeof payload.password === 'string' ? payload.password : '';
+        extraHeaders.Authorization = `Basic ${Buffer.from(`${payload.username}:${pass}`, 'utf-8').toString('base64')}`;
+      }
+      if (typeof payload.depth === 'string' && payload.depth) {
+        extraHeaders.Depth = payload.depth;
+      }
+      const bodyBuf =
+        typeof payload.bodyBase64 === 'string'
+          ? Buffer.from(payload.bodyBase64, 'base64')
+          : typeof payload.bodyText === 'string'
+            ? Buffer.from(payload.bodyText, 'utf-8')
+            : undefined;
+      const raw = await fetchRaw(target, undefined, 5, {
+        method,
+        body: bodyBuf,
+        contentType: typeof payload.contentType === 'string' ? payload.contentType : undefined,
+        timeoutMs: typeof payload.timeoutSecs === 'number' ? payload.timeoutSecs * 1000 : 60000,
+        headers: extraHeaders,
+        skipCookies: true,
+      });
+      const asBase64 = Boolean(payload.responseAsBase64);
+      sendJson(res, 200, {
+        status: raw.status,
+        ok: raw.status >= 200 && raw.status < 300,
+        contentType: raw.contentType,
+        bodyText: asBase64 ? '' : raw.buffer.toString('utf-8'),
+        bodyBase64: asBase64 ? raw.buffer.toString('base64') : undefined,
       });
     } catch (err) {
       sendJson(res, 502, { error: err instanceof Error ? err.message : String(err) });

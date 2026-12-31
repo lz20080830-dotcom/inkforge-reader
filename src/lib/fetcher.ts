@@ -9,6 +9,14 @@ export function isAndroidEnvironment(): boolean {
   return typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
 }
 
+export interface WebDavResponse {
+  status: number;
+  ok: boolean;
+  contentType: string;
+  bodyText: string;
+  bodyBase64?: string;
+}
+
 export async function fetchHtml(
   url: string,
   options: {
@@ -19,6 +27,8 @@ export async function fetchHtml(
     body?: string;
     contentType?: string;
     timeoutMs?: number;
+    headers?: Record<string, string>;
+    skipCookies?: boolean;
     signal?: AbortSignal;
   } = {}
 ): Promise<FetchHtmlResponse> {
@@ -30,6 +40,8 @@ export async function fetchHtml(
     body,
     contentType,
     timeoutMs,
+    headers,
+    skipCookies,
     signal,
   } = options;
   let lastError: unknown;
@@ -47,9 +59,12 @@ export async function fetchHtml(
           body: body ?? null,
           contentType: contentType ?? null,
           timeoutSecs: timeoutMs ? Math.max(3, Math.ceil(timeoutMs / 1000)) : null,
+          headers: headers ?? null,
+          skipCookies: skipCookies ?? null,
         });
       } else {
-        const usePostProxy = method === 'POST' || Boolean(body) || Boolean(timeoutMs);
+        const usePostProxy =
+          method === 'POST' || Boolean(body) || Boolean(timeoutMs) || Boolean(headers) || Boolean(skipCookies);
         const resp = usePostProxy
           ? await fetch('/api/fetch', {
               method: 'POST',
@@ -62,6 +77,8 @@ export async function fetchHtml(
                 body,
                 contentType,
                 timeoutMs,
+                headers,
+                skipCookies,
               }),
               signal,
             })
@@ -205,4 +222,43 @@ export async function fetchBinaryAsBlob(
     }
   }
   return undefined;
+}
+
+export async function webdavRequest(options: {
+  url: string;
+  method: string;
+  username?: string;
+  password?: string;
+  bodyBase64?: string;
+  bodyText?: string;
+  contentType?: string;
+  depth?: string;
+  responseAsBase64?: boolean;
+  timeoutSecs?: number;
+}): Promise<WebDavResponse> {
+  if (isTauriEnvironment()) {
+    return invoke<WebDavResponse>('native_webdav_request', {
+      url: options.url,
+      method: options.method,
+      username: options.username ?? null,
+      password: options.password ?? null,
+      bodyBase64: options.bodyBase64 ?? null,
+      bodyText: options.bodyText ?? null,
+      contentType: options.contentType ?? null,
+      depth: options.depth ?? null,
+      responseAsBase64: options.responseAsBase64 ?? false,
+      timeoutSecs: options.timeoutSecs ?? 60,
+    });
+  }
+
+  const resp = await fetch('/api/webdav', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(options),
+  });
+  const data = await resp.json();
+  if (!resp.ok) {
+    throw new Error(data.error || `WebDAV 代理请求失败 (HTTP ${resp.status})`);
+  }
+  return data as WebDavResponse;
 }

@@ -8,7 +8,12 @@ import {
 } from './parser';
 import { getDefaultComicRule, matchRule } from './rules';
 import { loadReplaceRules, purifyChapter, purifyTextWithStats } from './purify';
-import { putComicImagesBulk, type StoredComicImage } from './storage';
+import {
+  countBookFailedChapters,
+  isFailedChapter,
+  putComicImagesBulk,
+  type StoredComicImage,
+} from './storage';
 import { makeThumbnailDataUrl } from './importer';
 import type {
   BookRecord,
@@ -38,6 +43,9 @@ export interface ScrapeOptions {
   endIndex?: number;
   fetchCover?: boolean;
   applyPurify?: boolean;
+  existingBookId?: string;
+  resumeChapters?: Map<number, ChapterContent>;
+  onCheckpoint?: (completed: Array<{ offset: number; chapter: ChapterContent }>) => void;
   onLog?: (entry: ScrapeLogEntry) => void;
   onProgress?: (progress: ScrapeProgress) => void;
   signal?: AbortSignal;
@@ -369,6 +377,9 @@ export async function scrapeBook(
     endIndex = catalog.chapters.length - 1,
     fetchCover = true,
     applyPurify = true,
+    existingBookId,
+    resumeChapters,
+    onCheckpoint,
     onLog,
     onProgress,
     signal,
@@ -387,7 +398,8 @@ export async function scrapeBook(
   }
 
   const now = Date.now();
-  const bookId = `${isComic ? 'comic' : 'book'}-${now}-${Math.random().toString(36).slice(2, 8)}`;
+  const bookId =
+    existingBookId || `${isComic ? 'comic' : 'book'}-${now}-${Math.random().toString(36).slice(2, 8)}`;
 
   let coverDataUrl: string | undefined;
   if (fetchCover && catalog.coverUrl) {
@@ -415,12 +427,53 @@ export async function scrapeBook(
   let failed = 0;
   let totalChars = 0;
   let totalImages = 0;
+  let newlyDoneSinceCheckpoint = 0;
   let fallbackCoverBlob: Blob | undefined;
   const startedAt = Date.now();
 
+  // 断点续传：跳过缓存中已成功抓取的章节
+  if (resumeChapters && resumeChapters.size > 0) {
+    let resumedCount = 0;
+    for (const [offset, cachedCh] of resumeChapters.entries()) {
+      if (offset >= 0 && offset < targets.length && !isFailedChapter(cachedCh, isComic)) {
+        results[offset] = { ...cachedCh, index: offset };
+        done++;
+        resumedCount++;
+        if (isComic) totalImages += cachedCh.images?.length || 0;
+        else totalChars += cachedCh.wordCount;
+      }
+    }
+    if (resumedCount > 0) {
+      onLog?.({
+        time: nowTime(),
+        level: 'success',
+        message: `断点续传已复用 ${resumedCount} 章已缓存进度，继续抓取剩余 ${targets.length - resumedCount} 章`,
+      });
+    }
+  }
+
+  const emitCheckpoint = () => {
+    if (!onCheckpoint) return;
+    const completed: Array<{ offset: number; chapter: ChapterContent }> = [];
+    for (let i = 0; i < results.length; i++) {
+      const ch = results[i];
+      if (ch && !isFailedChapter(ch, isComic)) {
+        completed.push({ offset: i, chapter: ch });
+      }
+    }
+    if (completed.length > 0) {
+      onCheckpoint(completed);
+    }
+  };
+
   const waitWhilePaused = async () => {
+    let flushedOnPause = false;
     while (isPaused?.()) {
       if (signal?.aborted) return;
+      if (!flushedOnPause) {
+        flushedOnPause = true;
+        emitCheckpoint();
+      }
       onProgress?.({
         phase: 'paused',
         done,
@@ -492,6 +545,9 @@ export async function scrapeBook(
 
           const idx = nextIdx++;
           if (idx >= targets.length) return;
+          if (results[idx] && !isFailedChapter(results[idx]!, isComic)) {
+            continue;
+          }
           const ref = targets[idx];
 
           try {
@@ -585,6 +641,12 @@ export async function scrapeBook(
             speedCharsPerSec: Math.round((isComic ? totalImages : totalChars) / elapsedSec),
           });
 
+          newlyDoneSinceCheckpoint++;
+          if (newlyDoneSinceCheckpoint >= 8) {
+            newlyDoneSinceCheckpoint = 0;
+            emitCheckpoint();
+          }
+
           if (resolveDelayMs() > 0 && nextIdx < targets.length && !signal?.aborted) {
             await sleepDynamic();
           }
@@ -608,6 +670,7 @@ export async function scrapeBook(
   }
 
   if (signal?.aborted) {
+    emitCheckpoint();
     onProgress?.({
       phase: 'cancelled',
       done,
@@ -637,9 +700,14 @@ export async function scrapeBook(
     description: catalog.description,
     kind: isComic ? 'comic' : 'novel',
     sourceUrl: catalog.url,
+    ruleId: rule.id,
     coverDataUrl,
     origin: isComic ? 'scraped-comic' : 'scraped',
     chapters,
+    chapterCount: chapters.length,
+    failedChapterCount: countBookFailedChapters({ kind: isComic ? 'comic' : 'novel', chapters }),
+    latestChapterTitle: chapters[chapters.length - 1]?.title,
+    payloadHydrated: true,
     totalWords,
     ...(isComic ? { totalImages, importSummary: `在线漫画 · ${chapters.length} 话 ${totalImages} 页` } : {}),
     createdAt: now,
@@ -656,4 +724,266 @@ export async function scrapeBook(
   });
 
   return book;
+}
+
+export function findFailedChapterIndices(book: BookRecord): number[] {
+  const isComic = book.kind === 'comic';
+  const indices: number[] = [];
+  for (let i = 0; i < book.chapters.length; i++) {
+    if (isFailedChapter(book.chapters[i], isComic)) {
+      indices.push(i);
+    }
+  }
+  return indices;
+}
+
+/**
+ * 失败章节一键补抓（支持全书失败章或指定单章重试，原地保留书籍 ID、进度、书签与批注）
+ */
+export async function retryFailedChapters(
+  book: BookRecord,
+  options: {
+    indices?: number[];
+    applyPurify?: boolean;
+    onProgress?: (done: number, total: number, currentTitle: string) => void;
+    signal?: AbortSignal;
+  } = {}
+): Promise<{ book: BookRecord; fixedCount: number; remainingFailed: number }> {
+  const targetIndices =
+    options.indices && options.indices.length > 0
+      ? options.indices.filter((i) => i >= 0 && i < book.chapters.length)
+      : findFailedChapterIndices(book);
+
+  if (targetIndices.length === 0) {
+    return { book, fixedCount: 0, remainingFailed: 0 };
+  }
+
+  const isComic = book.kind === 'comic';
+  const baseSourceUrl = book.sourceUrl || book.chapters[targetIndices[0]]?.sourceUrl || '';
+  if (!baseSourceUrl) {
+    throw new Error('该书缺少来源网址，无法补抓失败章节');
+  }
+
+  const { rule } = buildEffectiveRule(baseSourceUrl, book.ruleId, isComic ? 'comic' : 'novel');
+  const knownUrls = new Set(
+    book.chapters.map((c) => c.sourceUrl).filter((u): u is string => Boolean(u))
+  );
+  const activeReplaceRules = !isComic && options.applyPurify !== false ? loadReplaceRules() : [];
+  const purifyCtx = { bookTitle: book.title, sourceUrl: book.sourceUrl };
+
+  const updatedChapters = [...book.chapters];
+  let fixedCount = 0;
+  let completed = 0;
+
+  for (const idx of targetIndices) {
+    if (options.signal?.aborted) break;
+    const ch = updatedChapters[idx];
+    const url = ch?.sourceUrl;
+    completed++;
+    options.onProgress?.(completed, targetIndices.length, ch?.title || `第 ${idx + 1} 章`);
+    if (!url) continue;
+
+    try {
+      if (isComic) {
+        const comicRes = await fetchSingleComicChapter(
+          { title: ch.title, url, index: idx },
+          rule,
+          rule.encoding || 'auto',
+          baseSourceUrl,
+          book.id,
+          knownUrls,
+          options.signal,
+          60
+        );
+        if (comicRes.chapter.images && comicRes.chapter.images.length > 0) {
+          await putComicImagesBulk(comicRes.images);
+          updatedChapters[idx] = { ...comicRes.chapter, index: idx };
+          fixedCount++;
+        }
+      } else {
+        const rawChapter = await fetchSingleChapterWithPagination(
+          { title: ch.title, url, index: idx },
+          rule,
+          rule.encoding || 'auto',
+          baseSourceUrl,
+          knownUrls,
+          30
+        );
+        if (rawChapter.paragraphs.length > 0) {
+          let nextCh = rawChapter;
+          if (activeReplaceRules.length > 0) {
+            nextCh = purifyChapter(rawChapter, purifyCtx, activeReplaceRules, { skipBlindSwap: true }).chapter;
+          }
+          updatedChapters[idx] = { ...nextCh, index: idx };
+          fixedCount++;
+        }
+      }
+    } catch {
+      // 保留原失败占位，继续补抓其余章节
+    }
+  }
+
+  const totalWords = isComic ? 0 : updatedChapters.reduce((acc, c) => acc + c.wordCount, 0);
+  const totalImages = isComic
+    ? updatedChapters.reduce((acc, c) => acc + (c.images?.length || 0), 0)
+    : book.totalImages;
+  const remainingFailed = countBookFailedChapters({ kind: book.kind, chapters: updatedChapters });
+
+  const updatedBook: BookRecord = {
+    ...book,
+    chapters: updatedChapters,
+    chapterCount: updatedChapters.length,
+    failedChapterCount: remainingFailed,
+    latestChapterTitle: updatedChapters[updatedChapters.length - 1]?.title || book.latestChapterTitle,
+    totalWords,
+    totalImages,
+    epubBlob: fixedCount > 0 ? undefined : book.epubBlob,
+    updatedAt: fixedCount > 0 ? Date.now() : book.updatedAt,
+    payloadHydrated: true,
+  };
+
+  return { book: updatedBook, fixedCount, remainingFailed };
+}
+
+function normalizeUrlKey(raw?: string): string {
+  if (!raw) return '';
+  try {
+    const u = new URL(raw);
+    u.hash = '';
+    return u.toString().replace(/\/+$/, '').toLowerCase();
+  } catch {
+    return raw.trim().replace(/\/+$/, '').toLowerCase();
+  }
+}
+
+/**
+ * 追更增量更新：重新解析目录，比对已有章节，仅抓取新增章节并原地合并到同一本书
+ */
+export async function checkAndUpdateBook(
+  book: BookRecord,
+  options: {
+    autoSortByNumber?: boolean;
+    applyPurify?: boolean;
+    concurrency?: number;
+    delayMs?: number;
+    onProgress?: (msg: string, done?: number, total?: number) => void;
+    signal?: AbortSignal;
+  } = {}
+): Promise<{ book: BookRecord; addedCount: number; latestTitle?: string }> {
+  if (!book.sourceUrl) {
+    throw new Error('本地导入书籍没有源站目录地址，无法在线追更');
+  }
+  const isComic = book.kind === 'comic';
+  options.onProgress?.('正在拉取最新目录...');
+
+  const catalog = await fetchFullCatalog(book.sourceUrl, {
+    ruleId: book.ruleId,
+    contentMode: isComic ? 'comic' : 'novel',
+    autoSortByNumber: options.autoSortByNumber ?? true,
+  });
+
+  if (options.signal?.aborted) {
+    throw new Error('追更已取消');
+  }
+
+  const existingUrlSet = new Set(
+    book.chapters.map((c) => normalizeUrlKey(c.sourceUrl)).filter(Boolean)
+  );
+  const existingTitleSet = new Set(
+    book.chapters.map((c) => c.title.replace(/\s+/g, '').toLowerCase())
+  );
+
+  let newRefs: ChapterRef[] = [];
+  if (existingUrlSet.size > 0) {
+    // 找出最后一个已存在章节在最新目录中的位置，优先抓取其后的新增章节
+    let lastKnownPos = -1;
+    for (let i = 0; i < catalog.chapters.length; i++) {
+      if (existingUrlSet.has(normalizeUrlKey(catalog.chapters[i].url))) {
+        lastKnownPos = i;
+      }
+    }
+    if (lastKnownPos >= 0) {
+      newRefs = catalog.chapters
+        .slice(lastKnownPos + 1)
+        .filter((ref) => !existingUrlSet.has(normalizeUrlKey(ref.url)));
+    } else {
+      newRefs = catalog.chapters.filter(
+        (ref) =>
+          !existingUrlSet.has(normalizeUrlKey(ref.url)) &&
+          !existingTitleSet.has(ref.title.replace(/\s+/g, '').toLowerCase())
+      );
+    }
+  } else if (catalog.chapters.length > book.chapters.length) {
+    newRefs = catalog.chapters.slice(book.chapters.length);
+  }
+
+  const now = Date.now();
+  if (newRefs.length === 0) {
+    return {
+      book: {
+        ...book,
+        ruleId: book.ruleId || catalog.ruleId,
+        lastCheckedAt: now,
+        latestChapterTitle: book.chapters[book.chapters.length - 1]?.title || book.latestChapterTitle,
+      },
+      addedCount: 0,
+      latestTitle: book.chapters[book.chapters.length - 1]?.title,
+    };
+  }
+
+  options.onProgress?.(`发现 ${newRefs.length} 个新章节，正在增量抓取...`, 0, newRefs.length);
+  const deltaCatalog: CatalogResult = {
+    ...catalog,
+    chapters: newRefs.map((r, i) => ({ ...r, index: i })),
+  };
+
+  const scrapedDelta = await scrapeBook(deltaCatalog, {
+    url: catalog.url,
+    ruleId: book.ruleId || catalog.ruleId,
+    contentMode: isComic ? 'comic' : 'novel',
+    concurrency: options.concurrency ?? 3,
+    delayMs: options.delayMs ?? 150,
+    fetchCover: false,
+    applyPurify: options.applyPurify ?? true,
+    existingBookId: book.id,
+    signal: options.signal,
+    onProgress: (p) => {
+      options.onProgress?.(`追更抓取：${p.currentTitle}`, p.done, p.total);
+    },
+  });
+
+  const baseIdx = book.chapters.length;
+  const appended = scrapedDelta.chapters.map((ch, i) => ({
+    ...ch,
+    index: baseIdx + i,
+  }));
+  const mergedChapters = [...book.chapters, ...appended];
+  const totalWords = isComic ? 0 : mergedChapters.reduce((acc, c) => acc + c.wordCount, 0);
+  const totalImages = isComic
+    ? mergedChapters.reduce((acc, c) => acc + (c.images?.length || 0), 0)
+    : book.totalImages;
+  const latestTitle = mergedChapters[mergedChapters.length - 1]?.title;
+
+  const updatedBook: BookRecord = {
+    ...book,
+    ruleId: book.ruleId || catalog.ruleId,
+    chapters: mergedChapters,
+    chapterCount: mergedChapters.length,
+    failedChapterCount: countBookFailedChapters({ kind: book.kind, chapters: mergedChapters }),
+    latestChapterTitle: latestTitle,
+    newChapterBadge: (book.newChapterBadge || 0) + appended.length,
+    lastCheckedAt: now,
+    totalWords,
+    totalImages,
+    epubBlob: undefined,
+    updatedAt: now,
+    payloadHydrated: true,
+    ...(isComic ? { importSummary: `在线漫画 · ${mergedChapters.length} 话 ${totalImages || 0} 页` } : {}),
+  };
+
+  return {
+    book: updatedBook,
+    addedCount: appended.length,
+    latestTitle,
+  };
 }

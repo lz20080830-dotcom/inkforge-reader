@@ -1,5 +1,6 @@
 import { getSearchableCount, searchBooksAcrossSources } from './search';
 import { getScrapeSettings } from './scrapeSettings';
+import { syncAndroidBackgroundTask } from './androidBridge';
 import type { AggregatedSearchBook, SearchBookSourceHit, SourceKind } from '../types';
 
 export type BackgroundSearchStatus = 'idle' | 'running' | 'paused' | 'done' | 'stopped';
@@ -80,6 +81,18 @@ function scheduleEmit(force = false): void {
 
 function updateState(patch: Partial<BackgroundSearchState>, forceEmit = false): void {
   state = { ...state, ...patch };
+  if (state.status === 'running') {
+    syncAndroidBackgroundTask(
+      'search',
+      true,
+      `墨铸阅读 · 正在搜书「${state.activeKeyword}」`,
+      `已查 ${state.done}/${state.total || '?'} 源 · 找到 ${state.books.length} 本`,
+      state.done,
+      state.total
+    );
+  } else if (state.status === 'idle' || state.status === 'done' || state.status === 'stopped') {
+    syncAndroidBackgroundTask('search', false);
+  }
   scheduleEmit(forceEmit);
 }
 

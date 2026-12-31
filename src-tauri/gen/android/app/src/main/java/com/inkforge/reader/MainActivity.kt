@@ -1,8 +1,10 @@
 package com.inkforge.reader
 
+import android.Manifest
 import android.app.Activity
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -21,18 +23,36 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 
 private class AndroidFileBridge(private val activity: MainActivity) {
+  private data class SaveSession(
+    val safeName: String,
+    val cleanMime: String,
+    val shareMode: Boolean,
+    val tempFile: File,
+    val stream: FileOutputStream,
+    var bytesWritten: Long = 0L
+  )
+
+  private val sessions = ConcurrentHashMap<String, SaveSession>()
+
   private fun sanitizeName(raw: String): String {
     val cleaned = raw.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trim().trim('.')
     return if (cleaned.isEmpty()) "inkforge-export.epub" else cleaned
@@ -51,7 +71,7 @@ private class AndroidFileBridge(private val activity: MainActivity) {
     return base
   }
 
-  private fun jsonOk(savedPath: String, bytesWritten: Int): String {
+  private fun jsonOk(savedPath: String, bytesWritten: Long): String {
     return JSONObject()
       .put("ok", true)
       .put("savedPath", savedPath)
@@ -66,65 +86,173 @@ private class AndroidFileBridge(private val activity: MainActivity) {
       .toString()
   }
 
+  private fun writeStreamToDownloads(input: InputStream, safeName: String, cleanMime: String, totalBytes: Long): String {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val resolver = activity.contentResolver
+      val relPath = "${Environment.DIRECTORY_DOWNLOADS}/InkForgeReader"
+      val values = ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+        put(MediaStore.Downloads.MIME_TYPE, cleanMime)
+        put(MediaStore.Downloads.RELATIVE_PATH, relPath)
+        put(MediaStore.Downloads.IS_PENDING, 1)
+      }
+      val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        ?: return jsonErr("无法创建下载文件记录（MediaStore 返回空）")
+      return try {
+        resolver.openOutputStream(uri)?.use { out ->
+          input.copyTo(out, 64 * 1024)
+          out.flush()
+        } ?: run {
+          resolver.delete(uri, null, null)
+          return jsonErr("无法打开下载目录写入流")
+        }
+        values.clear()
+        values.put(MediaStore.Downloads.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+        jsonOk("Download/InkForgeReader/$safeName", totalBytes)
+      } catch (e: Throwable) {
+        try {
+          resolver.delete(uri, null, null)
+        } catch (_: Throwable) {
+        }
+        jsonErr(e.message ?: e.toString())
+      }
+    }
+
+    @Suppress("DEPRECATION")
+    val pubBase = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+    val candidates = listOfNotNull(
+      File(pubBase, "InkForgeReader"),
+      activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.let { File(it, "InkForgeReader") }
+    )
+    var lastErr: Throwable? = null
+    for (dir in candidates) {
+      try {
+        if (!dir.exists()) dir.mkdirs()
+        val target = uniqueFile(dir, safeName)
+        FileOutputStream(target).use { out ->
+          input.copyTo(out, 64 * 1024)
+          out.flush()
+        }
+        return jsonOk(target.absolutePath, totalBytes)
+      } catch (e: Throwable) {
+        lastErr = e
+      }
+    }
+    return jsonErr(lastErr?.message ?: "写入下载目录失败")
+  }
+
+  private fun shareExistingFile(sourceFile: File, safeName: String, cleanMime: String, totalBytes: Long): String {
+    val exportDir = File(activity.cacheDir, "exports")
+    if (!exportDir.exists()) exportDir.mkdirs()
+    val target = File(exportDir, safeName)
+    if (sourceFile.absolutePath != target.absolutePath) {
+      FileInputStream(sourceFile).use { inp ->
+        FileOutputStream(target).use { out ->
+          inp.copyTo(out, 64 * 1024)
+          out.flush()
+        }
+      }
+    }
+    val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", target)
+    activity.runOnUiThread {
+      val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        type = cleanMime
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_TITLE, safeName)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      val chooser = Intent.createChooser(sendIntent, "分享或保存：$safeName").apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      activity.startActivity(chooser)
+    }
+    return jsonOk(target.absolutePath, totalBytes)
+  }
+
+  @JavascriptInterface
+  fun beginSaveSession(filename: String, mimeType: String, shareMode: Boolean): String {
+    return try {
+      val safeName = sanitizeName(filename)
+      val cleanMime = mimeType.substringBefore(';').trim().ifEmpty { "application/octet-stream" }
+      val stageDir = File(activity.cacheDir, "export_staging")
+      if (!stageDir.exists()) stageDir.mkdirs()
+      val sessionId = UUID.randomUUID().toString()
+      val tempFile = File(stageDir, "$sessionId.part")
+      val stream = FileOutputStream(tempFile)
+      sessions[sessionId] = SaveSession(safeName, cleanMime, shareMode, tempFile, stream)
+      JSONObject().put("ok", true).put("sessionId", sessionId).toString()
+    } catch (e: Throwable) {
+      jsonErr(e.message ?: e.toString())
+    }
+  }
+
+  @JavascriptInterface
+  fun appendSaveChunk(sessionId: String, base64Chunk: String): String {
+    val session = sessions[sessionId] ?: return jsonErr("导出会话不存在或已关闭")
+    return try {
+      val bytes = Base64.decode(base64Chunk.trim(), Base64.DEFAULT)
+      synchronized(session) {
+        session.stream.write(bytes)
+        session.bytesWritten += bytes.size
+      }
+      JSONObject().put("ok", true).put("bytesWritten", session.bytesWritten).toString()
+    } catch (e: Throwable) {
+      abortSaveSession(sessionId)
+      jsonErr(e.message ?: e.toString())
+    }
+  }
+
+  @JavascriptInterface
+  fun finishSaveSession(sessionId: String): String {
+    val session = sessions.remove(sessionId) ?: return jsonErr("导出会话不存在")
+    return try {
+      synchronized(session) {
+        session.stream.flush()
+        session.stream.close()
+      }
+      val result = if (session.shareMode) {
+        shareExistingFile(session.tempFile, session.safeName, session.cleanMime, session.bytesWritten)
+      } else {
+        FileInputStream(session.tempFile).use { inp ->
+          writeStreamToDownloads(inp, session.safeName, session.cleanMime, session.bytesWritten)
+        }
+      }
+      try {
+        session.tempFile.delete()
+      } catch (_: Throwable) {
+      }
+      result
+    } catch (e: Throwable) {
+      try {
+        session.tempFile.delete()
+      } catch (_: Throwable) {
+      }
+      jsonErr(e.message ?: e.toString())
+    }
+  }
+
+  @JavascriptInterface
+  fun abortSaveSession(sessionId: String) {
+    val session = sessions.remove(sessionId) ?: return
+    try {
+      session.stream.close()
+    } catch (_: Throwable) {
+    }
+    try {
+      session.tempFile.delete()
+    } catch (_: Throwable) {
+    }
+  }
+
   @JavascriptInterface
   fun saveToDownloads(filename: String, mimeType: String, base64Data: String): String {
     return try {
       val safeName = sanitizeName(filename)
       val cleanMime = mimeType.substringBefore(';').trim().ifEmpty { "application/octet-stream" }
       val bytes = Base64.decode(base64Data.trim(), Base64.DEFAULT)
-
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        val resolver = activity.contentResolver
-        val relPath = "${Environment.DIRECTORY_DOWNLOADS}/InkForgeReader"
-        val values = ContentValues().apply {
-          put(MediaStore.Downloads.DISPLAY_NAME, safeName)
-          put(MediaStore.Downloads.MIME_TYPE, cleanMime)
-          put(MediaStore.Downloads.RELATIVE_PATH, relPath)
-          put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-          ?: return jsonErr("无法创建下载文件记录（MediaStore 返回空）")
-        try {
-          resolver.openOutputStream(uri)?.use { out ->
-            out.write(bytes)
-            out.flush()
-          } ?: run {
-            resolver.delete(uri, null, null)
-            return jsonErr("无法打开下载目录写入流")
-          }
-          values.clear()
-          values.put(MediaStore.Downloads.IS_PENDING, 0)
-          resolver.update(uri, values, null, null)
-          jsonOk("Download/InkForgeReader/$safeName", bytes.size)
-        } catch (e: Throwable) {
-          try {
-            resolver.delete(uri, null, null)
-          } catch (_: Throwable) {
-          }
-          jsonErr(e.message ?: e.toString())
-        }
-      } else {
-        @Suppress("DEPRECATION")
-        val pubBase = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val candidates = listOfNotNull(
-          File(pubBase, "InkForgeReader"),
-          activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.let { File(it, "InkForgeReader") }
-        )
-        var lastErr: Throwable? = null
-        for (dir in candidates) {
-          try {
-            if (!dir.exists()) dir.mkdirs()
-            val target = uniqueFile(dir, safeName)
-            FileOutputStream(target).use { out ->
-              out.write(bytes)
-              out.flush()
-            }
-            return jsonOk(target.absolutePath, bytes.size)
-          } catch (e: Throwable) {
-            lastErr = e
-          }
-        }
-        jsonErr(lastErr?.message ?: "写入下载目录失败")
+      bytes.inputStream().use { inp ->
+        writeStreamToDownloads(inp, safeName, cleanMime, bytes.size.toLong())
       }
     } catch (e: Throwable) {
       jsonErr(e.message ?: e.toString())
@@ -144,22 +272,15 @@ private class AndroidFileBridge(private val activity: MainActivity) {
         out.write(bytes)
         out.flush()
       }
-      val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", target)
-      activity.runOnUiThread {
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-          type = cleanMime
-          putExtra(Intent.EXTRA_STREAM, uri)
-          putExtra(Intent.EXTRA_TITLE, safeName)
-          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        val chooser = Intent.createChooser(sendIntent, "分享或保存：$safeName").apply {
-          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        activity.startActivity(chooser)
-      }
-      jsonOk(target.absolutePath, bytes.size)
+      shareExistingFile(target, safeName, cleanMime, bytes.size.toLong())
     } catch (e: Throwable) {
       jsonErr(e.message ?: e.toString())
+    }
+  }
+
+  fun cleanupAll() {
+    for (id in sessions.keys.toList()) {
+      abortSaveSession(id)
     }
   }
 }
@@ -259,16 +380,81 @@ private class AndroidReaderBridge(private val activity: MainActivity) {
       }
     }
   }
+
+  @JavascriptInterface
+  fun setSystemBarStyle(bgHex: String, isLightIcons: Boolean) {
+    activity.runOnUiThread {
+      try {
+        val color = Color.parseColor(bgHex.trim())
+        activity.window.decorView.setBackgroundColor(color)
+        activity.findViewById<View>(android.R.id.content)?.setBackgroundColor(color)
+        val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        controller.isAppearanceLightStatusBars = !isLightIcons
+        controller.isAppearanceLightNavigationBars = !isLightIcons
+      } catch (_: Throwable) {
+      }
+    }
+  }
+}
+
+private class AndroidBackgroundBridge(private val activity: MainActivity) {
+  @Volatile
+  private var askedPermission = false
+
+  @JavascriptInterface
+  fun requestNotificationPermission() {
+    if (askedPermission || Build.VERSION.SDK_INT < 33) return
+    askedPermission = true
+    activity.runOnUiThread {
+      try {
+        val granted = ContextCompat.checkSelfPermission(
+          activity,
+          Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+          ActivityCompat.requestPermissions(
+            activity,
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            2048
+          )
+        }
+      } catch (_: Throwable) {
+      }
+    }
+  }
+
+  @JavascriptInterface
+  fun startOrUpdateTask(kind: String, title: String, subtitle: String, progress: Int, max: Int) {
+    InkForgeForegroundService.startOrUpdate(activity.applicationContext, kind, title, subtitle, progress, max)
+  }
+
+  @JavascriptInterface
+  fun stopTask(kind: String) {
+    InkForgeForegroundService.stopKind(activity.applicationContext, kind)
+  }
+
+  @JavascriptInterface
+  fun updateMediaState(playing: Boolean, title: String, subtitle: String) {
+    InkForgeForegroundService.updateMediaState(activity.applicationContext, playing, title, subtitle)
+  }
 }
 
 private class AndroidBookImporter(
   private val activity: MainActivity,
   private val webView: WebView
 ) {
+  private data class ReadSession(
+    val name: String,
+    val stream: BufferedInputStream,
+    var totalRead: Long = 0L
+  )
+
   private val supportedExt = Regex("\\.(txt|epub|mobi|azw3|kf8|fb2|md|html|htm|cbz|zip)$", RegexOption.IGNORE_CASE)
-  private val maxFileBytes = 60L * 1024L * 1024L
+  private val maxLegacyBytes = 60L * 1024L * 1024L
+  private val maxStreamBytes = 150L * 1024L * 1024L
   private val maxScanFiles = 400
   private val maxScanDepth = 4
+  private val readSessions = ConcurrentHashMap<String, ReadSession>()
 
   @JavascriptInterface
   fun isAvailable(): Boolean = true
@@ -453,17 +639,86 @@ private class AndroidBookImporter(
   }
 
   @JavascriptInterface
+  fun openReadSession(uriString: String): String {
+    return try {
+      val uri = Uri.parse(uriString)
+      val (name, size) = queryFileMeta(uri)
+      if (size > maxStreamBytes) {
+        return JSONObject().put("ok", false).put("error", "文件超过 150MB 限制（$name）").toString()
+      }
+      val rawStream = activity.contentResolver.openInputStream(uri)
+        ?: return JSONObject().put("ok", false).put("error", "无法读取文件：$name").toString()
+      val sessionId = UUID.randomUUID().toString()
+      readSessions[sessionId] = ReadSession(name, BufferedInputStream(rawStream, 64 * 1024))
+      JSONObject()
+        .put("ok", true)
+        .put("sessionId", sessionId)
+        .put("name", name)
+        .put("size", size)
+        .toString()
+    } catch (e: Throwable) {
+      JSONObject().put("ok", false).put("error", e.message ?: e.toString()).toString()
+    }
+  }
+
+  @JavascriptInterface
+  fun readSessionChunk(sessionId: String, chunkBytes: Int): String {
+    val session = readSessions[sessionId]
+      ?: return JSONObject().put("ok", false).put("error", "文件读取会话不存在").toString()
+    return try {
+      val targetSize = chunkBytes.coerceIn(64 * 1024, 4 * 1024 * 1024)
+      val buf = ByteArray(targetSize)
+      var offset = 0
+      var eof = false
+      synchronized(session) {
+        while (offset < targetSize) {
+          val n = session.stream.read(buf, offset, targetSize - offset)
+          if (n < 0) {
+            eof = true
+            break
+          }
+          offset += n
+        }
+        session.totalRead += offset
+      }
+      if (session.totalRead > maxStreamBytes) {
+        closeReadSession(sessionId)
+        return JSONObject().put("ok", false).put("error", "文件超过 150MB 限制（${session.name}）").toString()
+      }
+      val b64 = if (offset > 0) Base64.encodeToString(buf, 0, offset, Base64.NO_WRAP) else ""
+      if (eof) closeReadSession(sessionId)
+      JSONObject()
+        .put("ok", true)
+        .put("base64", b64)
+        .put("eof", eof)
+        .toString()
+    } catch (e: Throwable) {
+      closeReadSession(sessionId)
+      JSONObject().put("ok", false).put("error", e.message ?: e.toString()).toString()
+    }
+  }
+
+  @JavascriptInterface
+  fun closeReadSession(sessionId: String) {
+    val session = readSessions.remove(sessionId) ?: return
+    try {
+      session.stream.close()
+    } catch (_: Throwable) {
+    }
+  }
+
+  @JavascriptInterface
   fun readUriBase64(uriString: String): String {
     return try {
       val uri = Uri.parse(uriString)
       val (name, size) = queryFileMeta(uri)
-      if (size > maxFileBytes) {
+      if (size > maxLegacyBytes) {
         return JSONObject().put("ok", false).put("error", "文件超过 60MB 限制（${name}）").toString()
       }
       val bytes = activity.contentResolver.openInputStream(uri)?.use { input ->
         input.readBytes()
       } ?: return JSONObject().put("ok", false).put("error", "无法读取文件：$name").toString()
-      if (bytes.size.toLong() > maxFileBytes) {
+      if (bytes.size.toLong() > maxLegacyBytes) {
         return JSONObject().put("ok", false).put("error", "文件超过 60MB 限制（${name}）").toString()
       }
       val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
@@ -477,6 +732,12 @@ private class AndroidBookImporter(
       JSONObject().put("ok", false).put("error", e.message ?: e.toString()).toString()
     }
   }
+
+  fun cleanupAll() {
+    for (id in readSessions.keys.toList()) {
+      closeReadSession(id)
+    }
+  }
 }
 
 class MainActivity : TauriActivity() {
@@ -484,6 +745,7 @@ class MainActivity : TauriActivity() {
   private var ttsBridge: AndroidTtsBridge? = null
   private var fileBridge: AndroidFileBridge? = null
   private var readerBridge: AndroidReaderBridge? = null
+  private var bgBridge: AndroidBackgroundBridge? = null
   private var bookImporter: AndroidBookImporter? = null
   private var mainWebView: WebView? = null
 
@@ -528,9 +790,23 @@ class MainActivity : TauriActivity() {
     mainWebView = webView
     webView.addJavascriptInterface(reader, "AndroidReader")
 
+    val background = AndroidBackgroundBridge(this)
+    bgBridge = background
+    webView.addJavascriptInterface(background, "AndroidBackground")
+
     val importer = AndroidBookImporter(this, webView)
     bookImporter = importer
     webView.addJavascriptInterface(importer, "AndroidBookImporter")
+
+    InkForgeForegroundService.onMediaAction = { action ->
+      val safe = action.replace(Regex("[^a-z]"), "")
+      webView.post {
+        webView.evaluateJavascript(
+          "window.__inkforgeMediaAction && window.__inkforgeMediaAction('$safe')",
+          null
+        )
+      }
+    }
 
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {
@@ -577,10 +853,15 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    InkForgeForegroundService.onMediaAction = null
     ttsBridge?.shutdown()
     ttsBridge = null
-    readerBridge = null
+    fileBridge?.cleanupAll()
+    fileBridge = null
+    bookImporter?.cleanupAll()
     bookImporter = null
+    readerBridge = null
+    bgBridge = null
     mainWebView = null
     super.onDestroy()
   }

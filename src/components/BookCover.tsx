@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import type { BookRecord } from '../types';
 
 const PALETTES = [
@@ -23,7 +24,13 @@ interface BookCoverProps {
 }
 
 export function BookCover({ book, className = '', hideBrandMark = false }: BookCoverProps) {
-  if (book.coverDataUrl) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [book.coverDataUrl]);
+
+  if (book.coverDataUrl && !imgFailed) {
     return (
       <div
         className={`relative overflow-hidden rounded-[6px] rounded-l-[3px] bg-brand shadow-book transition-transform duration-300 group-hover:-translate-y-0.5 ${className}`}
@@ -33,6 +40,7 @@ export function BookCover({ book, className = '', hideBrandMark = false }: BookC
           alt={book.title}
           className="h-full w-full object-cover"
           loading="lazy"
+          onError={() => setImgFailed(true)}
         />
         {/* 左侧精装书脊凹槽高光与阴影 */}
         <div className="pointer-events-none absolute inset-y-0 left-0 w-3 bg-gradient-to-r from-black/40 via-white/15 to-transparent" />

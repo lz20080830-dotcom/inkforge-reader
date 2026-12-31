@@ -27,12 +27,6 @@ interface AndroidPickedFile {
 
 declare global {
   interface Window {
-    AndroidBookImporter?: {
-      isAvailable: () => boolean;
-      pickFiles: (requestId: string) => void;
-      pickFolder: (requestId: string) => void;
-      readUriBase64: (uriString: string) => string;
-    };
     __inkforgeAndroidFilesPicked?: (requestId: string, jsonStr: string) => void;
     __inkforgeAndroidFolderScanned?: (requestId: string, jsonStr: string) => void;
   }
@@ -78,14 +72,73 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1048576).toFixed(2)} MB`;
 }
 
-function base64ToFile(base64: string, name: string): File {
+function base64ToUint8Array(base64: string): Uint8Array {
   const binary = atob(base64);
   const len = binary.length;
   const bytes = new Uint8Array(len);
   for (let i = 0; i < len; i++) {
     bytes[i] = binary.charCodeAt(i);
   }
-  return new File([bytes], name);
+  return bytes;
+}
+
+function base64ToFile(base64: string, name: string): File {
+  return new File([base64ToUint8Array(base64) as BlobPart], name);
+}
+
+function readAndroidUriAsFile(uriString: string, fallbackName: string): File {
+  const importer = window.AndroidBookImporter;
+  if (!importer) throw new Error('Android 文件桥接不可用');
+
+  // 优先使用 1.5MB 分块流式读取，防止大文件 OOM
+  if (
+    typeof importer.openReadSession === 'function' &&
+    typeof importer.readSessionChunk === 'function' &&
+    typeof importer.closeReadSession === 'function'
+  ) {
+    const openRes = JSON.parse(importer.openReadSession(uriString) || '{}') as {
+      ok?: boolean;
+      sessionId?: string;
+      name?: string;
+      error?: string;
+    };
+    if (!openRes.ok || !openRes.sessionId) {
+      throw new Error(openRes.error || '打开文件流失败');
+    }
+    const sid = openRes.sessionId;
+    const chunks: BlobPart[] = [];
+    try {
+      while (true) {
+        const chunkRes = JSON.parse(importer.readSessionChunk(sid, 1536 * 1024) || '{}') as {
+          ok?: boolean;
+          base64?: string;
+          eof?: boolean;
+          error?: string;
+        };
+        if (!chunkRes.ok) {
+          throw new Error(chunkRes.error || '读取文件分块失败');
+        }
+        if (chunkRes.base64) {
+          chunks.push(base64ToUint8Array(chunkRes.base64) as BlobPart);
+        }
+        if (chunkRes.eof) break;
+      }
+      return new File(chunks, openRes.name || fallbackName);
+    } finally {
+      try {
+        importer.closeReadSession(sid);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  const rawRes = importer.readUriBase64(uriString);
+  const parsed = JSON.parse(rawRes) as { ok: boolean; base64?: string; name?: string; error?: string };
+  if (!parsed.ok || !parsed.base64) {
+    throw new Error(parsed.error || '读取文件失败');
+  }
+  return base64ToFile(parsed.base64, parsed.name || fallbackName);
 }
 
 function matchFormatFilter(label: string, filter: FormatFilter): boolean {
@@ -327,12 +380,7 @@ export function LocalImportModal({
         if (item.file) {
           sourceFile = item.file;
         } else if (item.androidUri && window.AndroidBookImporter) {
-          const rawRes = window.AndroidBookImporter.readUriBase64(item.androidUri);
-          const parsed = JSON.parse(rawRes) as { ok: boolean; base64?: string; name?: string; error?: string };
-          if (!parsed.ok || !parsed.base64) {
-            throw new Error(parsed.error || '读取文件失败');
-          }
-          sourceFile = base64ToFile(parsed.base64, parsed.name || item.name);
+          sourceFile = readAndroidUriAsFile(item.androidUri, item.name);
         } else {
           throw new Error('找不到文件句柄');
         }

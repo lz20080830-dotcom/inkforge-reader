@@ -636,6 +636,200 @@ export function extractFb2Metadata(xmlText: string, fallbackTitle: string): {
   return { title, author, description };
 }
 
+function decodeXmlEntities(raw: string): string {
+  return raw
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, d: string) => {
+      const code = Number(d);
+      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, h: string) => {
+      const code = parseInt(h, 16);
+      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&amp;/g, '&');
+}
+
+function stripXmlTags(raw: string): string {
+  return decodeXmlEntities(raw.replace(/<[^>]+>/g, ' '))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function extractFb2Chapters(xmlText: string, fallbackTitle: string): ChapterContent[] {
+  const bodyMatch = xmlText.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
+  const bodyXml = bodyMatch ? bodyMatch[1] : xmlText;
+  const sections: ChapterContent[] = [];
+
+  // 逐段提取叶子 <section>（兼容嵌套卷/章）
+  const sectionRe = /<section\b[^>]*>([\s\S]*?)<\/section>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = sectionRe.exec(bodyXml)) !== null) {
+    const inner = match[1];
+    const titleBlock = inner.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+    const titleText = titleBlock
+      ? stripXmlTags(titleBlock[1])
+      : `第 ${sections.length + 1} 节`;
+    const withoutTitle = titleBlock ? inner.replace(titleBlock[0], '') : inner;
+    const paragraphs: string[] = [];
+    const pRe = /<(?:p|subtitle|v|text-author)\b[^>]*>([\s\S]*?)<\/(?:p|subtitle|v|text-author)>/gi;
+    let pm: RegExpExecArray | null;
+    while ((pm = pRe.exec(withoutTitle)) !== null) {
+      const text = stripXmlTags(pm[1]);
+      if (text) paragraphs.push(text);
+    }
+    if (paragraphs.length > 0) {
+      sections.push({
+        index: sections.length,
+        title: titleText || `第 ${sections.length + 1} 节`,
+        paragraphs,
+        wordCount: countChars(paragraphs),
+      });
+    }
+  }
+
+  if (sections.length === 0) {
+    const paragraphs: string[] = [];
+    const pRe = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
+    let pm: RegExpExecArray | null;
+    while ((pm = pRe.exec(bodyXml)) !== null) {
+      const text = stripXmlTags(pm[1]);
+      if (text) paragraphs.push(text);
+    }
+    if (paragraphs.length > 0) {
+      sections.push({
+        index: 0,
+        title: fallbackTitle,
+        paragraphs,
+        wordCount: countChars(paragraphs),
+      });
+    }
+  }
+  return sections;
+}
+
+function extractFb2CoverDataUrl(xmlText: string): string | undefined {
+  const binMatch = xmlText.match(
+    /<binary\b[^>]*content-type\s*=\s*["'](image\/[^"']+)["'][^>]*>([\s\S]*?)<\/binary>/i
+  );
+  if (!binMatch) return undefined;
+  const mime = binMatch[1].trim();
+  const b64 = binMatch[2].replace(/\s+/g, '');
+  if (!b64 || b64.length > 4 * 1024 * 1024) return undefined;
+  return `data:${mime};base64,${b64}`;
+}
+
+async function extractMobiChaptersViaFoliate(file: File): Promise<{
+  title?: string;
+  author?: string;
+  description?: string;
+  coverDataUrl?: string;
+  chapters: ChapterContent[];
+} | null> {
+  if (typeof DOMParser === 'undefined') return null;
+  try {
+    const { makeBook } = (await import('foliate-js/view.js')) as unknown as {
+      makeBook: (f: File) => Promise<{
+        metadata?: { title?: string | Record<string, string>; author?: unknown; description?: string };
+        toc?: Array<{ label?: string; href?: string }>;
+        sections?: Array<{ createDocument?: () => Promise<Document> }>;
+        getCover?: () => Promise<Blob | null>;
+        destroy?: () => void;
+      }>;
+    };
+    const fBook = await makeBook(file);
+    try {
+      const meta = fBook.metadata || {};
+      const title =
+        typeof meta.title === 'string'
+          ? meta.title.trim()
+          : meta.title && typeof meta.title === 'object'
+            ? String(Object.values(meta.title)[0] || '').trim()
+            : undefined;
+      let author: string | undefined;
+      if (typeof meta.author === 'string') {
+        author = meta.author.trim();
+      } else if (Array.isArray(meta.author)) {
+        author = meta.author
+          .map((a) => (typeof a === 'string' ? a : (a as { name?: string })?.name || ''))
+          .filter(Boolean)
+          .join(' / ');
+      } else if (meta.author && typeof meta.author === 'object' && 'name' in meta.author) {
+        author = String((meta.author as { name?: string }).name || '').trim();
+      }
+      const description = typeof meta.description === 'string'
+        ? stripXmlTags(meta.description).slice(0, 400)
+        : undefined;
+
+      let coverDataUrl: string | undefined;
+      try {
+        const covBlob = await fBook.getCover?.();
+        if (covBlob && covBlob.size > 0) {
+          coverDataUrl = await makeThumbnailDataUrl(covBlob);
+        }
+      } catch {
+        // 封面提取失败忽略
+      }
+
+      const chapters: ChapterContent[] = [];
+      const sections = fBook.sections || [];
+      const tocLabels = (fBook.toc || []).map((t) => (t.label || '').trim()).filter(Boolean);
+      const maxSections = Math.min(sections.length, 2500);
+      for (let i = 0; i < maxSections; i++) {
+        const sec = sections[i];
+        if (!sec?.createDocument) continue;
+        try {
+          const doc = await sec.createDocument();
+          const body = doc?.body || doc?.documentElement;
+          if (!body) continue;
+          const headingEl = body.querySelector('h1, h2, h3, h4, title');
+          const heading = headingEl?.textContent?.replace(/\s+/g, ' ').trim();
+          const blocks = Array.from(body.querySelectorAll('p, div, li, blockquote, pre'));
+          const paragraphs: string[] = [];
+          if (blocks.length > 0) {
+            for (const el of blocks) {
+              if (el.tagName === 'DIV' && el.querySelector('p, div, h1, h2, h3')) continue;
+              const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+              if (txt && txt !== heading) paragraphs.push(txt);
+            }
+          }
+          if (paragraphs.length === 0) {
+            const rawLines = (body.textContent || '')
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .filter(Boolean);
+            paragraphs.push(...rawLines);
+          }
+          if (paragraphs.length > 0) {
+            chapters.push({
+              index: chapters.length,
+              title: heading || tocLabels[chapters.length] || `第 ${chapters.length + 1} 节`,
+              paragraphs,
+              wordCount: countChars(paragraphs),
+            });
+          }
+        } catch {
+          // 跳过异常节
+        }
+      }
+
+      return { title, author, description, coverDataUrl, chapters };
+    } finally {
+      try {
+        fBook.destroy?.();
+      } catch {
+        // ignore
+      }
+    }
+  } catch {
+    return null;
+  }
+}
+
 async function importFoliateBinaryFile(file: File): Promise<BookRecord> {
   const lower = file.name.toLowerCase();
   const isFb2 = lower.endsWith('.fb2');
@@ -643,7 +837,9 @@ async function importFoliateBinaryFile(file: File): Promise<BookRecord> {
   const formatLabel = detectBookFormatLabel(file.name);
   let title = stripExt(file.name);
   let author = '本地导入';
-  let description = `导入自 ${file.name}（${formatLabel} · 由 foliate-js 原生渲染）`;
+  let description = `导入自 ${file.name}（${formatLabel}）`;
+  let coverDataUrl: string | undefined;
+  let chapters: ChapterContent[] = [];
 
   if (isFb2) {
     const { text } = decodeTextBuffer(buf);
@@ -651,8 +847,20 @@ async function importFoliateBinaryFile(file: File): Promise<BookRecord> {
     title = meta.title;
     author = meta.author;
     if (meta.description) description = meta.description;
+    coverDataUrl = extractFb2CoverDataUrl(text);
+    chapters = extractFb2Chapters(text, title);
+  } else {
+    const extracted = await extractMobiChaptersViaFoliate(file);
+    if (extracted) {
+      if (extracted.title) title = extracted.title;
+      if (extracted.author) author = extracted.author;
+      if (extracted.description) description = extracted.description;
+      if (extracted.coverDataUrl) coverDataUrl = extracted.coverDataUrl;
+      if (extracted.chapters.length > 0) chapters = extracted.chapters;
+    }
   }
 
+  const totalWords = chapters.reduce((acc, ch) => acc + ch.wordCount, 0);
   const now = Date.now();
   const mime = isFb2 ? 'application/x-fictionbook+xml' : 'application/x-mobipocket-ebook';
   return {
@@ -660,17 +868,24 @@ async function importFoliateBinaryFile(file: File): Promise<BookRecord> {
     title,
     author,
     description,
+    coverDataUrl,
     origin: isFb2 ? 'imported-fb2' : 'imported-mobi',
     sourceFileName: file.name,
     fileSize: buf.byteLength,
-    chapters: [],
+    chapters,
+    chapterCount: chapters.length,
+    latestChapterTitle: chapters[chapters.length - 1]?.title,
+    payloadHydrated: true,
     epubBlob: new Blob([buf], { type: mime }),
-    totalWords: 0,
+    totalWords,
     createdAt: now,
     updatedAt: now,
     bookmarks: [],
     annotations: [],
-    importSummary: `${formatLabel} · ${(buf.byteLength / 1024).toFixed(0)} KB`,
+    importSummary:
+      chapters.length > 0
+        ? `${formatLabel} · ${chapters.length} 章 · ${(totalWords / 10000).toFixed(1)} 万字`
+        : `${formatLabel} · ${(buf.byteLength / 1024).toFixed(0)} KB`,
   };
 }
 

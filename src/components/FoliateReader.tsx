@@ -31,6 +31,8 @@ interface FoliateReaderProps {
   bookTitle: string;
   sourceFileName?: string;
   initialCfi?: string;
+  initialChapterIndex?: number;
+  initialFraction?: number;
   settings: ReaderSettings;
   onTocLoaded: (toc: FoliateTocItem[]) => void;
   onRelocate: (info: { fraction: number; cfi?: string; chapterTitle?: string; index?: number }) => void;
@@ -119,7 +121,19 @@ function applyRendererAttributes(view: FoliateViewElement, settings: ReaderSetti
 }
 
 export const FoliateReader = forwardRef<FoliateReaderHandle, FoliateReaderProps>(function FoliateReader(
-  { epubBlob, bookTitle, sourceFileName, initialCfi, settings, onTocLoaded, onRelocate, onToggleChrome, onFallbackToNative },
+  {
+    epubBlob,
+    bookTitle,
+    sourceFileName,
+    initialCfi,
+    initialChapterIndex,
+    initialFraction,
+    settings,
+    onTocLoaded,
+    onRelocate,
+    onToggleChrome,
+    onFallbackToNative,
+  },
   ref
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -214,7 +228,14 @@ export const FoliateReader = forwardRef<FoliateReaderHandle, FoliateReaderProps>
 
         applyRendererAttributes(view, settingsRef.current);
 
+        let suppressingInitialRelocate = Boolean(
+          !initialCfi &&
+            ((typeof initialChapterIndex === 'number' && initialChapterIndex > 0) ||
+              (typeof initialFraction === 'number' && initialFraction > 0.005))
+        );
+
         view.addEventListener('relocate', (ev) => {
+          if (suppressingInitialRelocate) return;
           const detail = (ev as CustomEvent<FoliateRelocateDetail>).detail;
           callbacksRef.current.onRelocate({
             fraction: typeof detail.fraction === 'number' ? detail.fraction : 0,
@@ -299,10 +320,46 @@ export const FoliateReader = forwardRef<FoliateReaderHandle, FoliateReaderProps>
         const toc = view.book?.toc || [];
         callbacksRef.current.onTocLoaded(toc);
 
-        await view.init({
-          lastLocation: initialCfi,
-          showTextStart: !initialCfi,
-        });
+        if (initialCfi) {
+          await view.init({
+            lastLocation: initialCfi,
+            showTextStart: false,
+          });
+        } else if (suppressingInitialRelocate) {
+          await view.init({ showTextStart: false });
+          let restored = false;
+          if (typeof initialChapterIndex === 'number' && initialChapterIndex > 0) {
+            const tocHref = toc[initialChapterIndex]?.href;
+            if (tocHref) {
+              try {
+                await view.goTo(tocHref);
+                restored = true;
+              } catch {
+                // 回退到按比例跳转
+              }
+            }
+            if (!restored) {
+              try {
+                await view.goTo(initialChapterIndex + 1);
+                restored = true;
+              } catch {
+                // 回退到按比例跳转
+              }
+            }
+          }
+          if (!restored && typeof initialFraction === 'number' && initialFraction > 0) {
+            try {
+              await view.goToFraction(Math.max(0, Math.min(0.999, initialFraction)));
+            } catch {
+              // 忽略
+            }
+          }
+          suppressingInitialRelocate = false;
+        } else {
+          await view.init({
+            showTextStart: true,
+          });
+        }
 
         if (!disposed) {
           setLoading(false);

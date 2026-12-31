@@ -3,16 +3,8 @@ import { exportBookBlob } from './exporters';
 import { isAndroidEnvironment, isTauriEnvironment } from './fetcher';
 import { purifyBook } from './purify';
 import { loadReaderSettings } from './storage';
+import './androidBridge';
 import type { BookRecord, ExportFormat, SaveFileResponse } from '../types';
-
-declare global {
-  interface Window {
-    AndroidExporter?: {
-      saveToDownloads: (filename: string, mimeType: string, base64Data: string) => string;
-      shareFile: (filename: string, mimeType: string, base64Data: string) => string;
-    };
-  }
-}
 
 export interface ExportResult {
   success: boolean;
@@ -59,6 +51,73 @@ function triggerWebDownload(blob: Blob, filename: string): void {
   }, 4000);
 }
 
+const ANDROID_EXPORT_CHUNK_BYTES = 1536 * 1024; // 1.5MB 分块流式传输，避免大漫画导出 OOM
+
+async function saveViaAndroidChunkedBridge(
+  blob: Blob,
+  filename: string,
+  mimeType: string,
+  preferShareOnAndroid: boolean
+): Promise<ExportResult | null> {
+  const bridge = window.AndroidExporter;
+  if (
+    !bridge ||
+    typeof bridge.beginSaveSession !== 'function' ||
+    typeof bridge.appendSaveChunk !== 'function' ||
+    typeof bridge.finishSaveSession !== 'function'
+  ) {
+    return null;
+  }
+
+  let sessionId = '';
+  try {
+    const startRes = JSON.parse(
+      bridge.beginSaveSession(filename, mimeType, preferShareOnAndroid) || '{}'
+    ) as { ok?: boolean; sessionId?: string; error?: string };
+    if (!startRes.ok || !startRes.sessionId) {
+      return null;
+    }
+    sessionId = startRes.sessionId;
+
+    for (let offset = 0; offset < blob.size; offset += ANDROID_EXPORT_CHUNK_BYTES) {
+      const slice = blob.slice(offset, Math.min(blob.size, offset + ANDROID_EXPORT_CHUNK_BYTES));
+      const chunkB64 = await blobToBase64(slice);
+      const appendRes = JSON.parse(bridge.appendSaveChunk(sessionId, chunkB64) || '{}') as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!appendRes.ok) {
+        throw new Error(appendRes.error || '分块写入失败');
+      }
+    }
+
+    const finRes = JSON.parse(bridge.finishSaveSession(sessionId) || '{}') as {
+      ok?: boolean;
+      savedPath?: string;
+      error?: string;
+    };
+    if (!finRes.ok) {
+      throw new Error(finRes.error || '完成分块保存失败');
+    }
+    return {
+      success: true,
+      savedPath: finRes.savedPath,
+      message: preferShareOnAndroid
+        ? `已调起系统分享：${filename}`
+        : `已保存到手机「下载/InkForgeReader」：${filename}`,
+    };
+  } catch {
+    if (sessionId) {
+      try {
+        bridge.abortSaveSession?.(sessionId);
+      } catch {
+        // ignore
+      }
+    }
+    return null;
+  }
+}
+
 async function saveViaPlatformChain(
   blob: Blob,
   filename: string,
@@ -71,9 +130,22 @@ async function saveViaPlatformChain(
     const isAndroid = isAndroidEnvironment();
 
     if (isAndroid) {
+      // 1. 优先使用分块流式传输原生桥（大文件如高清漫画 CBZ/EPUB 不再 OOM）
+      if (window.AndroidExporter) {
+        const chunkedResult = await saveViaAndroidChunkedBridge(
+          blob,
+          filename,
+          mimeType,
+          preferShareOnAndroid
+        );
+        if (chunkedResult) {
+          return chunkedResult;
+        }
+      }
+
       const base64Data = await blobToBase64(blob);
 
-      // 1. 优先使用 Android 原生 MediaStore.Downloads / FileProvider 桥
+      // 2. 回退到旧版单次 Base64 原生 MediaStore / FileProvider 桥
       if (window.AndroidExporter) {
         try {
           const rawRes = preferShareOnAndroid

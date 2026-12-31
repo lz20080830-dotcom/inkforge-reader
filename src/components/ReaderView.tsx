@@ -27,6 +27,7 @@ import {
   Square,
   Sun,
   Trash2,
+  Wrench,
   X,
 } from 'lucide-react';
 import type { FoliateTocItem } from 'foliate-js/view.js';
@@ -38,6 +39,14 @@ import { resolveThemePalette } from '../lib/themes';
 import { generateEpub } from '../lib/exporters';
 import { saveExportedBook, saveExportedFile } from '../lib/clientExporter';
 import { sortChaptersByNumber } from '../lib/parser';
+import { checkAndUpdateBook, findFailedChapterIndices, retryFailedChapters } from '../lib/scraper';
+import { isFailedChapter } from '../lib/storage';
+import {
+  restoreDefaultAndroidSystemBars,
+  syncAndroidBackgroundTask,
+  syncAndroidMediaState,
+  syncAndroidSystemBars,
+} from '../lib/androidBridge';
 import {
   DICTIONARY_SOURCES,
   buildDictionaryUrl,
@@ -74,10 +83,6 @@ import type {
 
 declare global {
   interface Window {
-    AndroidReader?: {
-      setVolumePaging: (enabled: boolean) => void;
-      setKeepScreenOn: (enabled: boolean) => void;
-    };
     __inkforgeVolumeKey?: (dir: 'up' | 'down') => void;
   }
 }
@@ -116,6 +121,9 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
   const [purifiedEpubBlob, setPurifiedEpubBlob] = useState<Blob | undefined>(undefined);
   const [purifiedEpubKey, setPurifiedEpubKey] = useState<string>('');
   const [preparingEpub, setPreparingEpub] = useState(false);
+  const epubGenIdRef = useRef(0);
+  const [updatingBook, setUpdatingBook] = useState(false);
+  const [retryingFailed, setRetryingFailed] = useState(false);
   const [purifyVersion, setPurifyVersion] = useState(0);
 
   useEffect(() => subscribeReplaceRulesChange(() => setPurifyVersion((v) => v + 1)), []);
@@ -221,11 +229,15 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
       ? 'native'
       : engineOverride || settings.engine;
   const needsPurifiedEpub = !isBinaryFoliateBook && purifyEnabled && purifiedResult.changed;
+  // 净化版 EPUB 重新生成期间保留上一份可用 EPUB，避免闪回原生阅读器与丢失定位
   const activeEpubBlob = needsPurifiedEpub
-    ? purifiedEpubKey === purifySignature
-      ? purifiedEpubBlob
-      : undefined
+    ? purifiedEpubBlob || rawEpubBlob
     : rawEpubBlob;
+  const activeEpubKey = needsPurifiedEpub
+    ? purifiedEpubBlob && purifiedEpubKey
+      ? purifiedEpubKey
+      : `raw-${book.id}`
+    : `raw-${book.id}`;
   const useFoliate = desiredEngine === 'foliate' && Boolean(activeEpubBlob);
 
   // 若用户选择 Foliate 引擎，按需在内存生成净化版 EPUB（不覆盖原始 epubBlob）或原始 EPUB
@@ -235,42 +247,43 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
 
     if (needsPurifiedEpub) {
       if (purifiedEpubKey === purifySignature && purifiedEpubBlob) return;
-      if (preparingEpub) return;
+      const genId = ++epubGenIdRef.current;
       setPreparingEpub(true);
       generateEpub(displayBook)
         .then((blob) => {
-          if (cancelled) return;
+          if (cancelled || epubGenIdRef.current !== genId) return;
           setPurifiedEpubBlob(blob);
           setPurifiedEpubKey(purifySignature);
         })
         .catch(() => {
-          if (!cancelled) {
+          if (!cancelled && epubGenIdRef.current === genId) {
             setEngineOverride('native');
           }
         })
         .finally(() => {
-          if (!cancelled) setPreparingEpub(false);
+          if (!cancelled && epubGenIdRef.current === genId) setPreparingEpub(false);
         });
       return () => {
         cancelled = true;
       };
     }
 
-    if (!rawEpubBlob && !preparingEpub) {
+    if (!rawEpubBlob) {
+      const genId = ++epubGenIdRef.current;
       setPreparingEpub(true);
       generateEpub(book)
         .then((blob) => {
-          if (cancelled) return;
+          if (cancelled || epubGenIdRef.current !== genId) return;
           setRawEpubBlob(blob);
           onSaveBook({ ...latestBookRef.current, epubBlob: blob });
         })
         .catch(() => {
-          if (!cancelled) {
+          if (!cancelled && epubGenIdRef.current === genId) {
             setEngineOverride('native');
           }
         })
         .finally(() => {
-          if (!cancelled) setPreparingEpub(false);
+          if (!cancelled && epubGenIdRef.current === genId) setPreparingEpub(false);
         });
     }
     return () => {
@@ -278,6 +291,86 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [desiredEngine, needsPurifiedEpub, purifySignature, rawEpubBlob, book.id]);
+
+  // 同步 Android 顶部状态栏与底部导航栏颜色以适配夜间/深色阅读主题
+  useEffect(() => {
+    const pal = resolveThemePalette(settings);
+    syncAndroidSystemBars(pal.bg, Boolean(pal.isDark));
+    return () => {
+      restoreDefaultAndroidSystemBars();
+    };
+  }, [settings]);
+
+  // 同步 Android 后台听书前台服务与锁屏 MediaSession 控制
+  useEffect(() => {
+    if (ttsActive && ttsPlaying) {
+      syncAndroidBackgroundTask('tts', true, `墨铸听书 · ${book.title}`, currentLabel || '正在朗读', 0, 0);
+      syncAndroidMediaState(true, book.title, currentLabel || '正在朗读');
+    } else if (ttsActive) {
+      syncAndroidMediaState(false, book.title, currentLabel || '已暂停');
+    } else {
+      syncAndroidBackgroundTask('tts', false);
+    }
+  }, [ttsActive, ttsPlaying, book.title, currentLabel]);
+
+  useEffect(() => {
+    return () => {
+      syncAndroidBackgroundTask('tts', false);
+    };
+  }, []);
+
+  const failedChapterIndices = useMemo(() => findFailedChapterIndices(book), [book]);
+  const isCurrentChapterFailed = useMemo(() => {
+    const ch = book.chapters[chapterIndex];
+    return Boolean(ch && isFailedChapter(ch, false));
+  }, [book.chapters, chapterIndex]);
+
+  const handleCheckUpdateInReader = async () => {
+    if (updatingBook || !book.sourceUrl) return;
+    setUpdatingBook(true);
+    try {
+      const res = await checkAndUpdateBook(latestBookRef.current, {
+        onProgress: (m) => onNotify(m, 'info'),
+      });
+      await onSaveBook(res.book);
+      if (res.addedCount > 0) {
+        setRawEpubBlob(undefined);
+        onNotify(`追更成功：新增 ${res.addedCount} 章（最新：${res.latestTitle || ''}）`, 'success');
+      } else {
+        onNotify('已是最新章节，暂无更新', 'info');
+      }
+    } catch (err) {
+      onNotify(`追更失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+    } finally {
+      setUpdatingBook(false);
+    }
+  };
+
+  const handleRetryFailedInReader = async (singleIdx?: number) => {
+    if (retryingFailed) return;
+    setRetryingFailed(true);
+    try {
+      const res = await retryFailedChapters(latestBookRef.current, {
+        indices: singleIdx !== undefined ? [singleIdx] : undefined,
+      });
+      if (res.fixedCount > 0) {
+        await onSaveBook(res.book);
+        setRawEpubBlob(undefined);
+        onNotify(
+          singleIdx !== undefined
+            ? '本章重新抓取成功'
+            : `已成功补抓 ${res.fixedCount} 章${res.remainingFailed > 0 ? `（仍有 ${res.remainingFailed} 章失败）` : ''}`,
+          'success'
+        );
+      } else {
+        onNotify('补抓未获取到正文，可能源站暂时不可达，建议换源重试', 'error');
+      }
+    } catch (err) {
+      onNotify(`补抓失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+    } finally {
+      setRetryingFailed(false);
+    }
+  };
 
   // 全局键盘快捷键
   useEffect(() => {
@@ -696,6 +789,48 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
       speakChapterPara(chapterIndex, next);
     }
   };
+
+  // 响应 Android 锁屏/蓝牙耳机 MediaSession 播放控制
+  const mediaHandlersRef = useRef({
+    playPause: handleToggleTtsPlayPause,
+    step: handleTtsStep,
+    stop: () => {
+      stopTts();
+      setTtsPlaying(false);
+      setTtsActive(false);
+      setTtsStatus('idle');
+    },
+    isPlaying: ttsPlaying,
+  });
+  mediaHandlersRef.current = {
+    playPause: handleToggleTtsPlayPause,
+    step: handleTtsStep,
+    stop: () => {
+      stopTts();
+      setTtsPlaying(false);
+      setTtsActive(false);
+      setTtsStatus('idle');
+    },
+    isPlaying: ttsPlaying,
+  };
+  useEffect(() => {
+    window.__inkforgeMediaAction = (action) => {
+      if (action === 'play' && !mediaHandlersRef.current.isPlaying) {
+        mediaHandlersRef.current.playPause();
+      } else if (action === 'pause' && mediaHandlersRef.current.isPlaying) {
+        mediaHandlersRef.current.playPause();
+      } else if (action === 'next') {
+        mediaHandlersRef.current.step(1);
+      } else if (action === 'prev') {
+        mediaHandlersRef.current.step(-1);
+      } else if (action === 'stop') {
+        mediaHandlersRef.current.stop();
+      }
+    };
+    return () => {
+      delete window.__inkforgeMediaAction;
+    };
+  }, []);
 
   const handleUpdateTtsPrefs = (patch: Partial<TtsPrefs>) => {
     const next: TtsPrefs = { ...ttsPrefsRef.current, ...patch };
@@ -1149,14 +1284,39 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
 
       {/* 主阅读视口 */}
       <div className="relative flex-1 overflow-hidden">
+        {preparingEpub && useFoliate && (
+          <div
+            className="pointer-events-none absolute right-4 top-14 z-20 flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] shadow-sm backdrop-blur-md"
+            style={{ backgroundColor: `${theme.surface}e8`, borderColor: theme.border, color: theme.muted }}
+          >
+            <Loader2 className="h-3 w-3 animate-spin" style={{ color: theme.accent }} />
+            <span>正在同步净化排版...</span>
+          </div>
+        )}
+        {isCurrentChapterFailed && book.sourceUrl && (
+          <div className="absolute inset-x-4 top-14 z-20 mx-auto flex max-w-md items-center justify-between gap-2 rounded-xl border border-seal/30 bg-[#fff5f3]/95 px-3.5 py-2 text-xs text-seal shadow-float backdrop-blur-md">
+            <span className="truncate font-medium">本章之前抓取失败，可立即单章重试</span>
+            <button
+              type="button"
+              disabled={retryingFailed}
+              onClick={() => handleRetryFailedInReader(chapterIndex)}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-seal px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${retryingFailed ? 'animate-spin' : ''}`} />
+              <span>{retryingFailed ? '重抓中' : '重抓本章'}</span>
+            </button>
+          </div>
+        )}
         {useFoliate && activeEpubBlob ? (
           <FoliateReader
-            key={needsPurifiedEpub ? purifySignature : `raw-${book.id}`}
+            key={activeEpubKey}
             ref={foliateRef}
             epubBlob={activeEpubBlob}
             bookTitle={book.title}
             sourceFileName={book.sourceFileName}
             initialCfi={needsPurifiedEpub ? undefined : book.progress?.cfi}
+            initialChapterIndex={chapterIndex}
+            initialFraction={fraction}
             settings={settings}
             onTocLoaded={setTocItems}
             onRelocate={handleFoliateRelocate}
@@ -1870,52 +2030,87 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
             </div>
 
             {drawer === 'toc' && (
-              <div className="flex items-center gap-2 border-b px-3 py-2.5" style={{ borderColor: theme.border }}>
-                <div className="relative min-w-0 flex-1">
-                  <Search
-                    className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
-                    style={{ color: theme.muted }}
-                  />
-                  <input
-                    type="text"
-                    value={tocFilter}
-                    onChange={(e) => setTocFilter(e.target.value)}
-                    placeholder="筛选章节标题..."
-                    className="w-full rounded-lg border py-1.5 pl-8 pr-3 text-xs outline-none transition focus:border-[#c24531]"
+              <div className="space-y-2 border-b px-3 py-2.5" style={{ borderColor: theme.border }}>
+                <div className="flex items-center gap-2">
+                  <div className="relative min-w-0 flex-1">
+                    <Search
+                      className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
+                      style={{ color: theme.muted }}
+                    />
+                    <input
+                      type="text"
+                      value={tocFilter}
+                      onChange={(e) => setTocFilter(e.target.value)}
+                      placeholder="筛选章节标题..."
+                      className="w-full rounded-lg border py-1.5 pl-8 pr-3 text-xs outline-none transition focus:border-[#c24531]"
+                      style={{
+                        backgroundColor: theme.bg,
+                        borderColor: theme.border,
+                        color: theme.text,
+                      }}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTocReversed((r) => !r)}
+                    title="切换目录正序/倒序"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition hover:opacity-80"
+                    style={{
+                      backgroundColor: tocReversed ? `${theme.accent}14` : theme.bg,
+                      borderColor: tocReversed ? theme.accent : theme.border,
+                      color: tocReversed ? theme.accent : theme.text,
+                    }}
+                  >
+                    <span>{tocReversed ? '倒序' : '正序'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSortBookChapters}
+                    title="根据章节数字重新整理顺序"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition hover:opacity-80"
                     style={{
                       backgroundColor: theme.bg,
                       borderColor: theme.border,
                       color: theme.text,
                     }}
-                  />
+                  >
+                    <ArrowUpDown className="h-3 w-3" />
+                    <span>排序</span>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setTocReversed((r) => !r)}
-                  title="切换目录正序/倒序"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition hover:opacity-80"
-                  style={{
-                    backgroundColor: tocReversed ? `${theme.accent}14` : theme.bg,
-                    borderColor: tocReversed ? theme.accent : theme.border,
-                    color: tocReversed ? theme.accent : theme.text,
-                  }}
-                >
-                  <span>{tocReversed ? '倒序' : '正序'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSortBookChapters}
-                  title="根据章节数字重新整理顺序"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition hover:opacity-80"
-                  style={{
-                    backgroundColor: theme.bg,
-                    borderColor: theme.border,
-                    color: theme.text,
-                  }}
-                >
-                  <ArrowUpDown className="h-3 w-3" />
-                  <span>排序</span>
-                </button>
+                {(book.sourceUrl || failedChapterIndices.length > 0) && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {book.sourceUrl && (
+                      <button
+                        type="button"
+                        disabled={updatingBook}
+                        onClick={handleCheckUpdateInReader}
+                        className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition hover:opacity-85 disabled:opacity-50"
+                        style={{
+                          backgroundColor: `${theme.accent}12`,
+                          borderColor: `${theme.accent}44`,
+                          color: theme.accent,
+                        }}
+                      >
+                        <RefreshCw className={`h-3 w-3 ${updatingBook ? 'animate-spin' : ''}`} />
+                        <span>{updatingBook ? '追更中...' : '检查更新（追更）'}</span>
+                      </button>
+                    )}
+                    {failedChapterIndices.length > 0 && book.sourceUrl && (
+                      <button
+                        type="button"
+                        disabled={retryingFailed}
+                        onClick={() => handleRetryFailedInReader()}
+                        className="inline-flex items-center gap-1 rounded-lg border border-seal/35 bg-seal-soft/50 px-2.5 py-1 text-[11px] font-medium text-seal transition hover:opacity-85 disabled:opacity-50"
+                      >
+                        <Wrench className={`h-3 w-3 ${retryingFailed ? 'animate-spin' : ''}`} />
+                        <span>
+                          {retryingFailed ? '补抓中...' : `一键补抓 ${failedChapterIndices.length} 个失败章`}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

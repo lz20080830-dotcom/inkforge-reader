@@ -1633,6 +1633,133 @@ async function verifyPipeline() {
     const outV115 = execV110(process.execPath, [tsxBinV110, '--input-type=module', '-e', v115Code], { cwd: ROOT, encoding: 'utf-8' });
     assert.ok(outV115.includes('V115_REPLACE_OK'), `v1.1.5 自定义替换校验失败: ${outV115}`);
     console.log('[通过] v1.1.5 自定义一键替换(单条/留空删除/批量/双向互换/正则/去重更新/实时预览与撤回)校验成功！');
+
+    // 14. 校验 v1.2.0 全面升级：懒加载轻量化元信息、失败章识别、FB2 章节提取、WebDAV PROPFIND 解析、Cookie/Headers 搜书请求、断点队列持久化恢复
+    const v120Code = `
+      import assert from 'node:assert/strict';
+
+      const mem = new Map();
+      globalThis.localStorage = {
+        getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+        setItem: (k, v) => mem.set(k, String(v)),
+        removeItem: (k) => mem.delete(k),
+      };
+
+      const {
+        countBookFailedChapters,
+        getBookChapterCount,
+        isFailedChapter,
+        toLightweightBookMeta,
+      } = await import('./src/lib/storage.ts');
+      const { extractFb2Chapters } = await import('./src/lib/importer.ts');
+      const { parseWebDavPropfindXml } = await import('./src/lib/backup.ts');
+      const { findFailedChapterIndices } = await import('./src/lib/scraper.ts');
+      const { buildLegadoSearchRequest } = await import('./src/lib/search.ts');
+
+      // 14.1 懒加载轻量化元信息与失败章计数
+      const heavyBook = {
+        id: 'b-heavy',
+        title: '长篇测试书',
+        author: '作者',
+        description: '',
+        kind: 'novel',
+        sourceUrl: 'https://example.com/book/1',
+        origin: 'scraped',
+        chapters: [
+          { index: 0, title: '第1章 起航', sourceUrl: 'https://example.com/1', paragraphs: ['正常正文第一段'], wordCount: 7 },
+          { index: 1, title: '第2章 超时', sourceUrl: 'https://example.com/2', paragraphs: ['[本章抓取失败: timeout]', '原文链接: https://example.com/2'], wordCount: 0 },
+          { index: 2, title: '第3章 抵达', sourceUrl: 'https://example.com/3', paragraphs: ['正常正文第三段'], wordCount: 7 },
+        ],
+        epubBlob: new Blob(['dummy']),
+        totalWords: 14,
+        createdAt: 1,
+        updatedAt: 1,
+        bookmarks: [],
+      };
+      assert.equal(isFailedChapter(heavyBook.chapters[0]), false);
+      assert.equal(isFailedChapter(heavyBook.chapters[1]), true);
+      assert.deepEqual(findFailedChapterIndices(heavyBook), [1]);
+      assert.equal(countBookFailedChapters(heavyBook), 1);
+
+      const meta = toLightweightBookMeta(heavyBook);
+      assert.equal(meta.chapters.length, 0, '轻量化元信息必须剥离正文 chapters 数组');
+      assert.equal(meta.epubBlob, undefined, '轻量化元信息必须剥离 epubBlob');
+      assert.equal(meta.payloadHydrated, false);
+      assert.equal(getBookChapterCount(meta), 3, '剥离后仍应保留完整章节数');
+      assert.equal(countBookFailedChapters(meta), 1, '剥离后仍应保留失败章数');
+      assert.equal(meta.latestChapterTitle, '第3章 抵达');
+
+      // 14.2 FB2 XML 章节正文解析
+      const fb2Xml = \`<?xml version="1.0" encoding="utf-8"?>
+        <FictionBook>
+          <body>
+            <section><title><p>第一章 雪夜</p></title><p>大雪纷飞，灯火微明。</p><p>他推开了客栈木门。</p></section>
+            <section><title><p>第二章 黎明</p></title><p>天光渐亮 &amp; 风雪止歇。</p></section>
+          </body>
+        </FictionBook>\`;
+      const fb2Chapters = extractFb2Chapters(fb2Xml, '默认标题');
+      assert.equal(fb2Chapters.length, 2, 'FB2 应提取出 2 个章节');
+      assert.equal(fb2Chapters[0].title, '第一章 雪夜');
+      assert.equal(fb2Chapters[0].paragraphs.length, 2);
+      assert.equal(fb2Chapters[1].paragraphs[0], '天光渐亮 & 风雪止歇。');
+
+      // 14.3 WebDAV PROPFIND XML 目录列表解析
+      const davXml = \`<?xml version="1.0" encoding="utf-8"?>
+        <d:multistatus xmlns:d="DAV:">
+          <d:response><d:href>/dav/InkForgeReader/</d:href></d:response>
+          <d:response>
+            <d:href>/dav/InkForgeReader/%E5%A2%A8%E9%93%B8%E5%A4%87%E4%BB%BD-20261231.inkforge.zip</d:href>
+            <d:propstat><d:prop><d:getcontentlength>524288</d:getcontentlength><d:getlastmodified>Thu, 31 Dec 2026 12:00:00 GMT</d:getlastmodified></d:prop></d:propstat>
+          </d:response>
+          <d:response><d:href>/dav/InkForgeReader/ignore.txt</d:href></d:response>
+        </d:multistatus>\`;
+      const davItems = parseWebDavPropfindXml(davXml);
+      assert.equal(davItems.length, 1, '应仅列出 .zip 备份包并忽略目录和无关文件');
+      assert.equal(davItems[0].name, '墨铸备份-20261231.inkforge.zip');
+      assert.equal(davItems[0].size, 524288);
+
+      // 14.4 Legado 搜索请求 Cookie 清理标记与自定义 Headers
+      const req = buildLegadoSearchRequest(
+        'https://example.com',
+        '{{cookie.removeCookie(example.com)}}/search?q={{key}},{"headers":{"X-Requested-With":"XMLHttpRequest"}}',
+        '斗破'
+      );
+      assert.equal(req.skipCookies, true, '包含 cookie.removeCookie 应置 skipCookies=true');
+      assert.equal(req.headers?.['X-Requested-With'], 'XMLHttpRequest');
+
+      // 14.5 下载队列持久化恢复验证
+      mem.set('inkforge.downloadQueue.v1', JSON.stringify([
+        {
+          id: 'q-crash-1',
+          title: '中断测试书',
+          sourceUrl: 'https://example.com/book/crash',
+          catalog: null,
+          startChap: 1,
+          endChap: 50,
+          encoding: 'auto',
+          contentMode: 'novel',
+          fetchCover: true,
+          applyPurify: true,
+          autoSortByNumber: true,
+          ruleId: 'auto',
+          status: 'running',
+          progress: { phase: 'chapters', done: 18, total: 50, failed: 0, currentTitle: '第18章', speedCharsPerSec: 0 },
+          createdAt: Date.now(),
+          cachedChaptersCount: 18,
+        },
+      ]));
+      const { initDownloadQueue, getQueueTasks } = await import('./src/lib/downloadQueue.ts');
+      initDownloadQueue();
+      const restored = getQueueTasks().find((t) => t.id === 'q-crash-1');
+      assert.ok(restored, '重启后应恢复中断队列任务');
+      assert.equal(restored.status, 'paused', '恢复的中断任务应默认暂停等待续传');
+      assert.equal(restored.cachedChaptersCount, 18, '应保留断点已缓存章节数');
+
+      console.log('V120_ALL_OK');
+    `;
+    const outV120 = execV110(process.execPath, [tsxBinV110, '--input-type=module', '-e', v120Code], { cwd: ROOT, encoding: 'utf-8' });
+    assert.ok(outV120.includes('V120_ALL_OK'), `v1.2.0 专项校验失败: ${outV120}`);
+    console.log('[通过] v1.2.0 全面升级(书架懒加载/失败章识别/FB2章节提取/WebDAV解析/Cookie请求头/断点队列恢复)校验成功！');
   } finally {
     server.close();
   }

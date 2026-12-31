@@ -43,6 +43,7 @@ import {
   getQueueTasks,
   moveQueueTask,
   removeQueueTask,
+  resumeAllPausedTasks,
   retryQueueTask,
   subscribeQueue,
   togglePauseQueueTask,
@@ -301,17 +302,32 @@ export function ScraperView({ pendingScrape, onBookReady, onOpenBookById, onNoti
                 后台下载与排队队列（{queueTasks.length}）
               </h2>
             </div>
-            {queueTasks.some(
-              (t) => t.status === 'done' || t.status === 'error' || t.status === 'cancelled'
-            ) && (
-              <button
-                type="button"
-                onClick={clearFinishedQueueTasks}
-                className="rounded-lg border border-paper-line px-2.5 py-1 text-[11px] text-ink-500 transition hover:bg-paper-soft hover:text-brand"
-              >
-                清空已完成
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              {queueTasks.some((t) => t.status === 'paused') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const n = resumeAllPausedTasks();
+                    if (n > 0) onNotify(`已恢复 ${n} 个断点任务继续抓取`, 'success');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-seal px-2.5 py-1 text-[11px] font-medium text-white shadow-sm hover:opacity-95"
+                >
+                  <Play className="h-3 w-3" />
+                  <span>一键续传全部</span>
+                </button>
+              )}
+              {queueTasks.some(
+                (t) => t.status === 'done' || t.status === 'error' || t.status === 'cancelled'
+              ) && (
+                <button
+                  type="button"
+                  onClick={clearFinishedQueueTasks}
+                  className="rounded-lg border border-paper-line px-2.5 py-1 text-[11px] text-ink-500 transition hover:bg-paper-soft hover:text-brand"
+                >
+                  清空已完成
+                </button>
+              )}
+            </div>
           </div>
 
           {/* 实时调速条：无需展开设置即可边下载边改速度 */}
@@ -405,6 +421,11 @@ export function ScraperView({ pendingScrape, onBookReady, onOpenBookById, onNoti
                       {task.catalog && (
                         <span className="hidden shrink-0 font-mono text-[11px] text-ink-400 sm:inline">
                           第 {task.startChap}-{task.endChap} 章
+                        </span>
+                      )}
+                      {task.cachedChaptersCount && task.cachedChaptersCount > 0 && task.status !== 'done' && (
+                        <span className="shrink-0 rounded-full bg-jade/10 px-2 py-0.5 font-mono text-[10px] font-medium text-jade">
+                          已缓存 {task.cachedChaptersCount} 章
                         </span>
                       )}
                     </div>

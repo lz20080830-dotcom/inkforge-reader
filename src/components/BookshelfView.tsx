@@ -18,18 +18,24 @@ import {
   MoreHorizontal,
   Pencil,
   Pin,
+  RefreshCw,
   Search,
+  ShieldCheck,
   Sparkles,
   Trash2,
   UploadCloud,
+  Wrench,
   X,
 } from 'lucide-react';
 import type { BookRecord, BookshelfFolder, ExportFormat } from '../types';
 import { BookCover } from './BookCover';
 import { LocalImportModal } from './LocalImportModal';
+import { BackupModal } from './BackupModal';
 import { importLocalFilesFromFile, isSupportedBookFileName } from '../lib/importer';
 import { saveExportedBook } from '../lib/clientExporter';
 import { createSampleBook } from '../lib/sampleBook';
+import { checkAndUpdateBook, retryFailedChapters } from '../lib/scraper';
+import { getBookChapterCount, hydrateBook } from '../lib/storage';
 import {
   buildShelfDisplayItems,
   createFolderEntry,
@@ -58,6 +64,7 @@ interface BookshelfViewProps {
   onUpdateBooksBulk: (books: BookRecord[]) => Promise<void>;
   onDeleteBook: (id: string) => Promise<void>;
   onDeleteBooksBulk: (ids: string[]) => Promise<void>;
+  onRefreshAll?: () => Promise<void>;
   onGoScraper: () => void;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
@@ -77,12 +84,13 @@ const ORIGIN_LABEL: Record<BookRecord['origin'], string> = {
 const FOLDER_PRESETS = ['正在追更', '已完结', '精选收藏', '技术文档'];
 
 function formatBookStats(book: BookRecord): string {
+  const chCount = getBookChapterCount(book);
   if (book.kind === 'comic') {
     const pages =
       book.totalImages ?? book.chapters.reduce((sum, ch) => sum + (ch.images?.length || 0), 0);
-    return `${book.chapters.length} 话 · ${pages} 页`;
+    return `${chCount} 话 · ${pages} 页`;
   }
-  return `${book.chapters.length} 章 · ${book.totalWords.toLocaleString()} 字`;
+  return `${chCount} 章 · ${book.totalWords.toLocaleString()} 字`;
 }
 
 function getExportOptions(book: BookRecord): Array<{ fmt: ExportFormat; label: string }> {
@@ -99,6 +107,41 @@ function getExportOptions(book: BookRecord): Array<{ fmt: ExportFormat; label: s
   }));
 }
 
+function FolderThumbTile({ book, compact }: { book: BookRecord; compact: boolean }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [book.coverDataUrl]);
+
+  if (book.coverDataUrl && !failed) {
+    return (
+      <div className="overflow-hidden rounded-[3px] bg-brand shadow-sm ring-1 ring-black/5">
+        <img
+          src={book.coverDataUrl}
+          alt={book.title}
+          className="h-full w-full object-cover"
+          loading="lazy"
+          onError={() => setFailed(true)}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-center justify-center overflow-hidden rounded-[3px] bg-gradient-to-br from-[#283954] to-[#141e2e] px-0.5 text-center font-serif text-[#f6f1e6] shadow-sm">
+      <span
+        className={
+          compact
+            ? 'text-[7px] font-bold leading-none'
+            : 'line-clamp-2 text-[9px] font-bold leading-tight'
+        }
+      >
+        {compact ? book.title.trim().slice(0, 1) || '墨' : book.title.slice(0, 6)}
+      </span>
+    </div>
+  );
+}
+
+/** 2×2 文件夹封面缩略拼图 */
 function FolderThumbMosaic({ books, compact = false }: { books: BookRecord[]; compact?: boolean }) {
   if (books.length === 0) {
     return (
@@ -121,31 +164,7 @@ function FolderThumbMosaic({ books, compact = false }: { books: BookRecord[]; co
             />
           );
         }
-        if (b.coverDataUrl) {
-          return (
-            <div
-              key={b.id}
-              className="overflow-hidden rounded-[3px] bg-brand shadow-sm ring-1 ring-black/5"
-            >
-              <img
-                src={b.coverDataUrl}
-                alt={b.title}
-                className="h-full w-full object-cover"
-                loading="lazy"
-              />
-            </div>
-          );
-        }
-        return (
-          <div
-            key={b.id}
-            className="flex items-center justify-center overflow-hidden rounded-[3px] bg-gradient-to-br from-[#283954] to-[#141e2e] px-0.5 text-center font-serif text-[#f6f1e6] shadow-sm"
-          >
-            <span className={compact ? 'text-[7px] font-bold leading-none' : 'line-clamp-2 text-[9px] font-bold leading-tight'}>
-              {compact ? (b.title.trim().slice(0, 1) || '墨') : b.title.slice(0, 6)}
-            </span>
-          </div>
-        );
+        return <FolderThumbTile key={b.id} book={b} compact={compact} />;
       })}
     </div>
   );
@@ -160,6 +179,7 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
       onUpdateBooksBulk,
       onDeleteBook,
       onDeleteBooksBulk,
+      onRefreshAll,
       onGoScraper,
       onNotify,
     },
@@ -179,6 +199,9 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
 
     // 弹窗状态
     const [importModalOpen, setImportModalOpen] = useState(false);
+    const [backupModalOpen, setBackupModalOpen] = useState(false);
+    const [updatingAll, setUpdatingAll] = useState(false);
+    const [busyBookId, setBusyBookId] = useState<string | null>(null);
     const [folderModalState, setFolderModalState] = useState<{
       mode: 'create' | 'rename';
       oldName?: string;
@@ -255,6 +278,10 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
             setImportModalOpen(false);
             return true;
           }
+          if (backupModalOpen) {
+            setBackupModalOpen(false);
+            return true;
+          }
           if (folderModalState) {
             setFolderModalState(null);
             return true;
@@ -283,6 +310,7 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
       [
         menuOpenId,
         importModalOpen,
+        backupModalOpen,
         folderModalState,
         moveTargetBooks,
         addBooksToFolderOpen,
@@ -314,7 +342,13 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
         : null;
     const featuredPct = Math.round((featuredBook?.progress?.fraction ?? 0) * 100);
     const featuredChapter =
-      featuredBook?.chapters[featuredBook.progress?.chapterIndex ?? 0]?.title || '从封面开始阅读';
+      featuredBook?.chapters[featuredBook.progress?.chapterIndex ?? 0]?.title ||
+      (featuredBook?.progress?.chapterIndex !== undefined && featuredBook.progress.chapterIndex > 0
+        ? `第 ${featuredBook.progress.chapterIndex + 1} ${featuredBook.kind === 'comic' ? '话' : '章'}`
+        : featuredBook?.latestChapterTitle
+          ? `最新：${featuredBook.latestChapterTitle}`
+          : '从封面开始阅读');
+    const onlineBookCount = useMemo(() => books.filter((b) => Boolean(b.sourceUrl)).length, [books]);
 
     const openFolderBookCount = openFolderName
       ? books.filter((b) => normalizeFolderName(b.group || '') === openFolderName).length
@@ -611,12 +645,92 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
     const handleExport = async (book: BookRecord, format: ExportFormat) => {
       setMenuOpenId(null);
       try {
-        const res = await saveExportedBook(book, format);
+        const full = await hydrateBook(book);
+        const res = await saveExportedBook(full, format);
         if (!res.cancelled) {
           onNotify(res.message, res.success ? 'success' : 'error');
         }
       } catch (err) {
         onNotify(`导出失败: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    };
+
+    const handleCheckSingleBookUpdate = async (book: BookRecord) => {
+      setMenuOpenId(null);
+      if (!book.sourceUrl || busyBookId) return;
+      setBusyBookId(book.id);
+      try {
+        const full = await hydrateBook(book);
+        const res = await checkAndUpdateBook(full);
+        await onImportBook(res.book);
+        onNotify(
+          res.addedCount > 0
+            ? `《${book.title}》追更成功：新增 ${res.addedCount} ${book.kind === 'comic' ? '话' : '章'}`
+            : `《${book.title}》已是最新章节`,
+          res.addedCount > 0 ? 'success' : 'info'
+        );
+      } catch (err) {
+        onNotify(`《${book.title}》追更失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      } finally {
+        setBusyBookId(null);
+      }
+    };
+
+    const handleRetrySingleBookFailed = async (book: BookRecord) => {
+      setMenuOpenId(null);
+      if (!book.sourceUrl || busyBookId) return;
+      setBusyBookId(book.id);
+      try {
+        const full = await hydrateBook(book);
+        const res = await retryFailedChapters(full);
+        if (res.fixedCount > 0) {
+          await onImportBook(res.book);
+          onNotify(
+            `《${book.title}》已补抓 ${res.fixedCount} 章${res.remainingFailed > 0 ? `，剩余 ${res.remainingFailed} 章失败` : ''}`,
+            'success'
+          );
+        } else {
+          onNotify(`《${book.title}》暂未补抓到正文，建议稍后重试或换源`, 'info');
+        }
+      } catch (err) {
+        onNotify(`补抓失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      } finally {
+        setBusyBookId(null);
+      }
+    };
+
+    const handleCheckAllUpdates = async () => {
+      if (updatingAll) return;
+      const targets = books.filter((b) => Boolean(b.sourceUrl));
+      if (targets.length === 0) {
+        onNotify('书架暂无在线抓取的连载书籍', 'info');
+        return;
+      }
+      setUpdatingAll(true);
+      let updatedBooksCount = 0;
+      let totalAdded = 0;
+      try {
+        for (const meta of targets) {
+          try {
+            const full = await hydrateBook(meta);
+            const res = await checkAndUpdateBook(full);
+            await onImportBook(res.book);
+            if (res.addedCount > 0) {
+              updatedBooksCount++;
+              totalAdded += res.addedCount;
+            }
+          } catch {
+            // 单本检测失败跳过，继续检测下一本
+          }
+        }
+        onNotify(
+          updatedBooksCount > 0
+            ? `追更完成：${updatedBooksCount} 本书共新增 ${totalAdded} 章`
+            : `已检查 ${targets.length} 本在线书籍，暂无新章`,
+          updatedBooksCount > 0 ? 'success' : 'info'
+        );
+      } finally {
+        setUpdatingAll(false);
       }
     };
 
@@ -836,6 +950,28 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
                     <FolderInput className="h-3.5 w-3.5 text-ink-400" />
                     <span>移至文件夹</span>
                   </button>
+                  {book.sourceUrl && (
+                    <button
+                      type="button"
+                      disabled={busyBookId === book.id}
+                      onClick={() => void handleCheckSingleBookUpdate(book)}
+                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-700 hover:bg-paper-soft hover:text-brand disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 text-seal ${busyBookId === book.id ? 'animate-spin' : ''}`} />
+                      <span>检查更新（追更）</span>
+                    </button>
+                  )}
+                  {book.sourceUrl && (book.failedChapterCount ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      disabled={busyBookId === book.id}
+                      onClick={() => void handleRetrySingleBookFailed(book)}
+                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-seal hover:bg-seal-soft disabled:opacity-50"
+                    >
+                      <Wrench className="h-3.5 w-3.5" />
+                      <span>补抓 {book.failedChapterCount} 失败章</span>
+                    </button>
+                  )}
                   <div className="my-1 h-px bg-paper-line/80" />
                   {getExportOptions(book).map((opt) => (
                     <button
@@ -870,7 +1006,19 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
               batchMode && isSelected ? 'ring-2 ring-seal ring-offset-2 ring-offset-[#faf7f1]' : ''
             }`}
           >
-            <BookCover book={book} hideBrandMark className="aspect-[5/7] w-full" />
+            <div className="relative w-full">
+              <BookCover book={book} hideBrandMark className="aspect-[5/7] w-full" />
+              {book.newChapterBadge && book.newChapterBadge > 0 && (
+                <span className="absolute left-1.5 top-1.5 rounded-full bg-seal px-1.5 py-0.5 font-mono text-[10px] font-bold text-white shadow-sm">
+                  +{book.newChapterBadge}新
+                </span>
+              )}
+              {(book.failedChapterCount ?? 0) > 0 && (
+                <span className="absolute bottom-1.5 right-1.5 rounded bg-amber-500/95 px-1.5 py-0.5 font-mono text-[9px] font-bold text-white shadow-sm">
+                  {book.failedChapterCount}章待补
+                </span>
+              )}
+            </div>
 
             <div className="mt-3 flex items-center gap-1 font-serif text-[14px] font-bold leading-snug text-ink-900 md:text-[15px]">
               {book.pinned && <Pin className="h-3 w-3 shrink-0 text-seal" />}
@@ -889,7 +1037,7 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
                   </span>
                 )}
                 <span className="truncate">
-                  {ORIGIN_LABEL[book.origin]} · {book.chapters.length}
+                  {ORIGIN_LABEL[book.origin]} · {getBookChapterCount(book)}
                   {book.kind === 'comic' ? '话' : '章'}
                 </span>
               </span>
@@ -1039,6 +1187,29 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
                 <span>{batchMode ? '退出整理' : '批量整理'}</span>
               </button>
             )}
+
+            {onlineBookCount > 0 && !openFolderName && (
+              <button
+                type="button"
+                disabled={updatingAll}
+                onClick={() => void handleCheckAllUpdates()}
+                title="批量检查在线抓取书籍的新增章节"
+                className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-paper-line bg-paper-card/95 px-2.5 py-2 text-xs font-medium text-brand shadow-card transition hover:border-brand/40 hover:bg-paper-soft disabled:opacity-60 md:gap-1.5 md:px-3 md:text-sm"
+              >
+                <RefreshCw className={`h-4 w-4 text-seal ${updatingAll ? 'animate-spin' : ''}`} />
+                <span>{updatingAll ? '追更中...' : '一键追更'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setBackupModalOpen(true)}
+              title="本地备份包与 WebDAV 云同步"
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-paper-line bg-paper-card/95 px-2.5 py-2 text-xs font-medium text-brand shadow-card transition hover:border-brand/40 hover:bg-paper-soft md:gap-1.5 md:px-3 md:text-sm"
+            >
+              <ShieldCheck className="h-4 w-4 text-seal" />
+              <span>备份同步</span>
+            </button>
 
             <button
               type="button"
@@ -1860,6 +2031,19 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
             onImportBook={handleImportWithCurrentFolder}
             onOpenBook={onOpenBook}
             onClose={() => setImportModalOpen(false)}
+            onNotify={onNotify}
+          />
+        )}
+
+        {/* 数据整库备份与 WebDAV 云同步弹窗 */}
+        {backupModalOpen && (
+          <BackupModal
+            bookCount={books.length}
+            onRestored={async () => {
+              setStoredFolders(loadShelfFolders());
+              await onRefreshAll?.();
+            }}
+            onClose={() => setBackupModalOpen(false)}
             onNotify={onNotify}
           />
         )}

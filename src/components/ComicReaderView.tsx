@@ -7,12 +7,16 @@ import {
   Download,
   List,
   Loader2,
+  RefreshCw,
   Rows3,
   Settings2,
   X,
 } from 'lucide-react';
-import { getComicImagesByKeys } from '../lib/storage';
+import { getComicImagesByKeys, putComicImagesBulk } from '../lib/storage';
 import { saveExportedBook } from '../lib/clientExporter';
+import { fetchBinaryAsBlob } from '../lib/fetcher';
+import { checkAndUpdateBook, retryFailedChapters } from '../lib/scraper';
+import { restoreDefaultAndroidSystemBars, syncAndroidSystemBars } from '../lib/androidBridge';
 import type {
   BookRecord,
   ComicBgId,
@@ -84,12 +88,18 @@ export const ComicReaderView = forwardRef<ReaderViewHandle, ComicReaderViewProps
     const [drawer, setDrawer] = useState<ComicDrawer>(null);
     const [loading, setLoading] = useState(true);
     const [pageUrls, setPageUrls] = useState<string[]>([]);
+    const [failedPages, setFailedPages] = useState<Set<number>>(() => new Set());
+    const [reloadingPage, setReloadingPage] = useState<number | null>(null);
+    const [updatingComic, setUpdatingComic] = useState(false);
     const [exporting, setExporting] = useState<ExportFormat | null>(null);
 
     const scrollRef = useRef<HTMLDivElement>(null);
     const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+    const pinchRef = useRef<{ dist: number; startZoom: number } | null>(null);
+    const justPinchedRef = useRef(false);
     const saveTimerRef = useRef<number | null>(null);
     const lastTapRef = useRef(0);
+    const extraBlobUrlsRef = useRef<string[]>([]);
     const pendingScrollRestoreRef = useRef<number | null>(book.progress?.pageIndex ?? null);
     const latestBookRef = useRef(book);
     latestBookRef.current = book;
@@ -127,6 +137,7 @@ export const ComicReaderView = forwardRef<ReaderViewHandle, ComicReaderViewProps
       const urlsToRevoke: string[] = [];
       setLoading(true);
       setPageUrls([]);
+      setFailedPages(new Set());
 
       const keys = currentImages.map((img) => img.key).filter(Boolean);
       getComicImagesByKeys(keys)
@@ -156,9 +167,106 @@ export const ComicReaderView = forwardRef<ReaderViewHandle, ComicReaderViewProps
         for (const u of urlsToRevoke) {
           URL.revokeObjectURL(u);
         }
+        for (const u of extraBlobUrlsRef.current) {
+          URL.revokeObjectURL(u);
+        }
+        extraBlobUrlsRef.current = [];
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [chapterIndex, currentImages]);
+
+    // Android 顶部/底部系统栏颜色随漫画背景切换
+    useEffect(() => {
+      syncAndroidSystemBars(theme.bg, bgId !== 'paper');
+      return () => {
+        restoreDefaultAndroidSystemBars();
+      };
+    }, [theme.bg, bgId]);
+
+    const handleRetryComicPage = async (idx: number) => {
+      const refItem = currentImages[idx];
+      if (!refItem || reloadingPage === idx) return;
+      setReloadingPage(idx);
+      try {
+        // 1. 先尝试从本地 IndexedDB 重新加载
+        const map = await getComicImagesByKeys([refItem.key]);
+        let blob = map.get(refItem.key);
+        // 2. 若本地缺失且有 sourceUrl，重新联网抓取并持久化
+        if (!blob && refItem.sourceUrl) {
+          const fetched = await fetchBinaryAsBlob(
+            refItem.sourceUrl,
+            currentChapter?.sourceUrl || book.sourceUrl,
+            2
+          );
+          if (fetched) {
+            blob = fetched.blob;
+            await putComicImagesBulk([
+              {
+                key: refItem.key,
+                bookId: book.id,
+                blob: fetched.blob,
+                mime: fetched.mime,
+                name: refItem.name || `p${idx + 1}.jpg`,
+              },
+            ]);
+          }
+        }
+        if (blob) {
+          const u = URL.createObjectURL(blob);
+          extraBlobUrlsRef.current.push(u);
+          setPageUrls((prev) => prev.map((v, i) => (i === idx ? u : v)));
+          setFailedPages((prev) => {
+            const next = new Set(prev);
+            next.delete(idx);
+            return next;
+          });
+          onNotify(`第 ${idx + 1} 页已重新加载`, 'success');
+        } else {
+          onNotify(`第 ${idx + 1} 页重载失败，可能图片源已失效`, 'error');
+        }
+      } catch (err) {
+        onNotify(`重载失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      } finally {
+        setReloadingPage(null);
+      }
+    };
+
+    const handleUpdateComicChapters = async () => {
+      if (updatingComic || !book.sourceUrl) return;
+      setUpdatingComic(true);
+      try {
+        const res = await checkAndUpdateBook(latestBookRef.current, {
+          onProgress: (m) => onNotify(m, 'info'),
+        });
+        await onSaveBook(res.book);
+        onNotify(
+          res.addedCount > 0 ? `追更成功：新增 ${res.addedCount} 话` : '漫画已是最新话',
+          res.addedCount > 0 ? 'success' : 'info'
+        );
+      } catch (err) {
+        onNotify(`追更失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      } finally {
+        setUpdatingComic(false);
+      }
+    };
+
+    const handleRetryCurrentComicChapter = async () => {
+      if (updatingComic || !book.sourceUrl) return;
+      setUpdatingComic(true);
+      try {
+        const res = await retryFailedChapters(latestBookRef.current, { indices: [chapterIndex] });
+        if (res.fixedCount > 0) {
+          await onSaveBook(res.book);
+          onNotify('本话重新抓图成功', 'success');
+        } else {
+          onNotify('未抓取到有效漫画图片，请尝试更换漫画源', 'error');
+        }
+      } catch (err) {
+        onNotify(`重抓失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      } finally {
+        setUpdatingComic(false);
+      }
+    };
 
     // 条漫模式初始恢复滚动位置或切话回顶
     useEffect(() => {
@@ -316,15 +424,41 @@ export const ComicReaderView = forwardRef<ReaderViewHandle, ComicReaderViewProps
     };
 
     const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+      if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        pinchRef.current = { dist: Math.hypot(dx, dy) || 1, startZoom: zoomPct };
+        touchStartRef.current = null;
+        return;
+      }
       const t = e.touches[0];
       if (!t) return;
       touchStartRef.current = { x: t.clientX, y: t.clientY };
     };
 
+    const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+      if (e.touches.length === 2 && pinchRef.current) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.hypot(dx, dy) || 1;
+        const ratio = dist / pinchRef.current.dist;
+        const nextZoom = Math.round(Math.max(75, Math.min(250, pinchRef.current.startZoom * ratio)));
+        justPinchedRef.current = true;
+        setZoomPct(nextZoom);
+      }
+    };
+
     const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+      if (pinchRef.current && e.touches.length < 2) {
+        pinchRef.current = null;
+        window.setTimeout(() => {
+          justPinchedRef.current = false;
+        }, 220);
+        return;
+      }
       const start = touchStartRef.current;
       touchStartRef.current = null;
-      if (!start || mode === 'webtoon') return;
+      if (!start || mode === 'webtoon' || justPinchedRef.current) return;
       const t = e.changedTouches[0];
       if (!t) return;
       const dx = t.clientX - start.x;
@@ -432,22 +566,42 @@ export const ComicReaderView = forwardRef<ReaderViewHandle, ComicReaderViewProps
         ) : pageCount === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-sm" style={{ color: theme.muted }}>
             <span>本话暂无可显示的图片</span>
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-xl bg-seal px-4 py-2 text-xs font-medium text-white"
-            >
-              返回书架
-            </button>
+            <div className="flex items-center gap-2.5">
+              {book.sourceUrl && (
+                <button
+                  type="button"
+                  disabled={updatingComic}
+                  onClick={handleRetryCurrentComicChapter}
+                  className="inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-medium"
+                  style={{ borderColor: theme.border, color: theme.text }}
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${updatingComic ? 'animate-spin' : ''}`} />
+                  <span>{updatingComic ? '重抓中...' : '重抓本话'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-xl bg-seal px-4 py-2 text-xs font-medium text-white"
+              >
+                返回书架
+              </button>
+            </div>
           </div>
         ) : mode === 'webtoon' ? (
           <div
             ref={scrollRef}
             onScroll={handleWebtoonScroll}
-            onClick={handleWebtoonClick}
-            className="flex-1 overflow-y-auto pt-14 pb-24 scrollbar-thin"
+            onClick={(e) => {
+              if (justPinchedRef.current) return;
+              handleWebtoonClick(e);
+            }}
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
+            className="flex-1 overflow-auto pt-14 pb-24 scrollbar-thin"
           >
-            <div className="mx-auto flex flex-col items-center" style={{ width: `${Math.min(200, Math.max(75, zoomPct))}%`, maxWidth: zoomPct <= 100 ? '920px' : 'none' }}>
+            <div className="mx-auto flex flex-col items-center" style={{ width: `${Math.min(250, Math.max(75, zoomPct))}%`, maxWidth: zoomPct <= 100 ? '920px' : 'none' }}>
               {chapterIndex > 0 && (
                 <button
                   type="button"
@@ -459,7 +613,7 @@ export const ComicReaderView = forwardRef<ReaderViewHandle, ComicReaderViewProps
                 </button>
               )}
               {pageUrls.map((src, idx) =>
-                src ? (
+                src && !failedPages.has(idx) ? (
                   <img
                     key={`${chapterIndex}-${idx}`}
                     data-comic-page={idx}
@@ -467,15 +621,34 @@ export const ComicReaderView = forwardRef<ReaderViewHandle, ComicReaderViewProps
                     alt={`${currentChapter?.title || ''} 第 ${idx + 1} 页`}
                     className="block w-full h-auto"
                     draggable={false}
+                    onError={() =>
+                      setFailedPages((prev) => {
+                        const next = new Set(prev);
+                        next.add(idx);
+                        return next;
+                      })
+                    }
                   />
                 ) : (
                   <div
                     key={`${chapterIndex}-${idx}`}
                     data-comic-page={idx}
-                    className="flex h-48 w-full items-center justify-center text-xs"
-                    style={{ color: theme.muted }}
+                    className="my-2 flex h-44 w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed text-xs"
+                    style={{ borderColor: theme.border, color: theme.muted }}
                   >
-                    第 {idx + 1} 页图片缺失
+                    <span>第 {idx + 1} 页图片加载失败或缺失</span>
+                    <button
+                      type="button"
+                      disabled={reloadingPage === idx}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleRetryComicPage(idx);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-seal px-3 py-1.5 text-[11px] font-medium text-white disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${reloadingPage === idx ? 'animate-spin' : ''}`} />
+                      <span>{reloadingPage === idx ? '正在重载...' : '点击重载此页'}</span>
+                    </button>
                   </div>
                 )
               )}
@@ -506,26 +679,59 @@ export const ComicReaderView = forwardRef<ReaderViewHandle, ComicReaderViewProps
           </div>
         ) : (
           <div
-            onClick={handleSingleClick}
+            onClick={(e) => {
+              if (justPinchedRef.current) return;
+              const now = Date.now();
+              if (now - lastTapRef.current < 260) {
+                lastTapRef.current = 0;
+                setZoomPct((z) => (z > 110 ? 100 : 165));
+                return;
+              }
+              lastTapRef.current = now;
+              handleSingleClick(e);
+            }}
             onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
-            style={{ touchAction: 'none' }}
+            style={{ touchAction: zoomPct > 105 ? 'pan-x pan-y' : 'none' }}
             className="flex flex-1 items-center justify-center overflow-auto px-0 py-0"
           >
-            {activeUrl ? (
+            {activeUrl && !failedPages.has(pageIndex) ? (
               <img
                 src={activeUrl}
                 alt={`${currentChapter?.title || ''} 第 ${pageIndex + 1} 页`}
+                style={zoomPct !== 100 ? { width: `${zoomPct}%`, maxWidth: 'none' } : undefined}
                 className={
-                  fit === 'contain'
-                    ? 'max-h-screen max-w-full object-contain'
-                    : 'w-full max-w-[960px] h-auto object-contain'
+                  zoomPct !== 100
+                    ? 'h-auto object-contain'
+                    : fit === 'contain'
+                      ? 'max-h-screen max-w-full object-contain'
+                      : 'w-full max-w-[960px] h-auto object-contain'
                 }
                 draggable={false}
+                onError={() =>
+                  setFailedPages((prev) => {
+                    const next = new Set(prev);
+                    next.add(pageIndex);
+                    return next;
+                  })
+                }
               />
             ) : (
-              <div className="text-xs" style={{ color: theme.muted }}>
-                第 {pageIndex + 1} 页图片缺失
+              <div className="flex flex-col items-center gap-2 text-xs" style={{ color: theme.muted }}>
+                <span>第 {pageIndex + 1} 页图片加载失败或缺失</span>
+                <button
+                  type="button"
+                  disabled={reloadingPage === pageIndex}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleRetryComicPage(pageIndex);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-seal px-3 py-1.5 text-[11px] font-medium text-white disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3 w-3 ${reloadingPage === pageIndex ? 'animate-spin' : ''}`} />
+                  <span>{reloadingPage === pageIndex ? '正在重载...' : '点击重载此页'}</span>
+                </button>
               </div>
             )}
           </div>
@@ -611,9 +817,22 @@ export const ComicReaderView = forwardRef<ReaderViewHandle, ComicReaderViewProps
               style={{ backgroundColor: theme.surface, borderColor: theme.border, color: theme.text }}
             >
               <div className="flex items-center justify-between border-b px-5 py-3.5" style={{ borderColor: theme.border }}>
-                <h3 className="font-serif text-base font-bold">
-                  {drawer === 'toc' ? `漫画目录（共 ${totalChapters} 话）` : drawer === 'settings' ? '漫画阅读设置' : '导出漫画'}
-                </h3>
+                <div className="flex items-center gap-2">
+                  <h3 className="font-serif text-base font-bold">
+                    {drawer === 'toc' ? `漫画目录（共 ${totalChapters} 话）` : drawer === 'settings' ? '漫画阅读设置' : '导出漫画'}
+                  </h3>
+                  {drawer === 'toc' && book.sourceUrl && (
+                    <button
+                      type="button"
+                      disabled={updatingComic}
+                      onClick={handleUpdateComicChapters}
+                      className="inline-flex items-center gap-1 rounded-lg bg-seal/90 px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${updatingComic ? 'animate-spin' : ''}`} />
+                      <span>{updatingComic ? '追更中' : '检查更新'}</span>
+                    </button>
+                  )}
+                </div>
                 <button type="button" onClick={() => setDrawer(null)} className="rounded-lg p-1 hover:bg-white/10">
                   <X className="h-4 w-4" />
                 </button>

@@ -173,6 +173,7 @@ export interface BookRecord {
   description: string;
   kind?: SourceKind;
   sourceUrl?: string;
+  ruleId?: string;
   coverDataUrl?: string;
   origin:
     | 'scraped'
@@ -187,6 +188,12 @@ export interface BookRecord {
   sourceFileName?: string;
   fileSize?: number;
   chapters: ChapterContent[];
+  chapterCount?: number;
+  failedChapterCount?: number;
+  latestChapterTitle?: string;
+  newChapterBadge?: number;
+  lastCheckedAt?: number;
+  payloadHydrated?: boolean;
   epubBlob?: Blob;
   totalWords: number;
   totalImages?: number;

@@ -17,15 +17,19 @@ import { ReaderView, type ReaderViewHandle } from './components/ReaderView';
 import { ComicReaderView } from './components/ComicReaderView';
 import {
   deleteBook,
+  getBook,
+  hydrateBook,
   listBooks,
   loadReaderSettings,
   saveBook,
   saveReaderSettings,
+  toLightweightBookMeta,
 } from './lib/storage';
 import { initRulesStore } from './lib/rules';
 import { initCustomFonts } from './lib/fonts';
 import {
   getQueueSummary,
+  initDownloadQueue,
   registerQueueBookHandler,
   subscribeQueue,
 } from './lib/downloadQueue';
@@ -73,6 +77,7 @@ export default function App() {
   useEffect(() => {
     initRulesStore();
     void initCustomFonts();
+    initDownloadQueue();
     registerQueueBookHandler(async (book) => {
       await handleSaveBook(book);
       setToast({
@@ -150,25 +155,55 @@ export default function App() {
 
   const handleSaveBook = async (book: BookRecord) => {
     await saveBook(book);
+    const meta = toLightweightBookMeta(book);
     setBooks((prev) => {
-      const rest = prev.filter((b) => b.id !== book.id);
-      return [book, ...rest].sort(
+      const rest = prev.filter((b) => b.id !== meta.id);
+      return [meta, ...rest].sort(
         (a, b) => (b.lastReadAt || b.updatedAt) - (a.lastReadAt || a.updatedAt)
       );
     });
-    setActiveBook((prev) => (prev && prev.id === book.id ? book : prev));
+    if (book.payloadHydrated !== false) {
+      setActiveBook((prev) => (prev && prev.id === book.id ? book : prev));
+    }
   };
 
   const handleSaveBooksBulk = async (updatedBooks: BookRecord[]) => {
     if (updatedBooks.length === 0) return;
     await Promise.all(updatedBooks.map((b) => saveBook(b)));
-    const map = new Map(updatedBooks.map((b) => [b.id, b]));
+    const metaMap = new Map(updatedBooks.map((b) => [b.id, toLightweightBookMeta(b)]));
     setBooks((prev) =>
       prev
-        .map((b) => map.get(b.id) ?? b)
+        .map((b) => metaMap.get(b.id) ?? b)
         .sort((a, b) => (b.lastReadAt || b.updatedAt) - (a.lastReadAt || a.updatedAt))
     );
-    setActiveBook((prev) => (prev ? (map.get(prev.id) ?? prev) : prev));
+    setActiveBook((prev) => {
+      if (!prev) return prev;
+      const incoming = updatedBooks.find((u) => u.id === prev.id);
+      if (!incoming) return prev;
+      return incoming.payloadHydrated === false
+        ? { ...prev, ...incoming, chapters: prev.chapters, epubBlob: prev.epubBlob, payloadHydrated: true }
+        : incoming;
+    });
+  };
+
+  const handleOpenBook = async (book: BookRecord) => {
+    try {
+      const full = await hydrateBook(book);
+      if (full.newChapterBadge && full.newChapterBadge > 0) {
+        const cleared: BookRecord = { ...full, newChapterBadge: 0 };
+        setActiveBook(cleared);
+        void handleSaveBook(cleared);
+      } else {
+        setActiveBook(full);
+      }
+    } catch (err) {
+      notify(`加载书籍失败: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    }
+  };
+
+  const handleRefreshAllAfterRestore = async () => {
+    await refreshShelf();
+    setSettings(loadReaderSettings());
   };
 
   const handleDeleteBook = async (id: string) => {
@@ -188,7 +223,7 @@ export default function App() {
   const handleBookReady = async (book: BookRecord, openImmediately: boolean) => {
     await handleSaveBook(book);
     if (openImmediately) {
-      setActiveBook(book);
+      await handleOpenBook(book);
     }
   };
 
@@ -281,7 +316,7 @@ export default function App() {
               <span className={`h-2 w-2 rounded-full ${isTauri ? 'bg-jade' : 'bg-amber-500'}`} />
               <span>{isTauri ? 'Tauri 原生抓取引擎' : 'Web 本地代理模式'}</span>
             </div>
-            <div className="mt-1 text-ink-400">v1.1.5 · foliate-js EPUB 3</div>
+            <div className="mt-1 text-ink-400">v1.2.0 · foliate-js EPUB 3</div>
           </div>
         </div>
       </aside>
@@ -303,7 +338,7 @@ export default function App() {
           title={isTauri ? 'Tauri 原生模式' : 'Web 代理模式'}
         >
           <span className={`h-1.5 w-1.5 rounded-full ${isTauri ? 'bg-jade' : 'bg-amber-500'}`} />
-          <span>v1.1.5 · {isTauri ? '原生内核' : '代理模式'}</span>
+          <span>v1.2.0 · {isTauri ? '原生内核' : '代理模式'}</span>
         </span>
       </header>
 
@@ -314,11 +349,12 @@ export default function App() {
             <BookshelfView
               ref={shelfRef}
               books={books}
-              onOpenBook={(book) => setActiveBook(book)}
+              onOpenBook={(book) => void handleOpenBook(book)}
               onImportBook={handleSaveBook}
               onUpdateBooksBulk={handleSaveBooksBulk}
               onDeleteBook={handleDeleteBook}
               onDeleteBooksBulk={handleDeleteBooksBulk}
+              onRefreshAll={handleRefreshAllAfterRestore}
               onGoScraper={() => setTab('scraper')}
               onNotify={notify}
             />
@@ -336,9 +372,9 @@ export default function App() {
               pendingScrape={pendingScrape}
               onBookReady={handleBookReady}
               onOpenBookById={async (bookId) => {
-                const target = books.find((b) => b.id === bookId);
-                if (target) {
-                  setActiveBook(target);
+                const full = await getBook(bookId);
+                if (full) {
+                  setActiveBook(full);
                   return;
                 }
                 notify('该书已从书架删除，可点击「再次入队」重新抓取', 'info');

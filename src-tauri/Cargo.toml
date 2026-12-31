@@ -1,6 +1,6 @@
 [package]
 name = "inkforge-reader"
-version = "1.1.5"
+version = "1.2.0"
 description = "墨铸阅读 InkForge Reader - Cross-platform Web Novel Exporter & Ebook Reader"
 authors = ["InkForge"]
 edition = "2021"
@@ -16,7 +16,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "brotli"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "brotli", "cookies"] }
 encoding_rs = "0.8"
 base64 = "0.22"
 
