@@ -3,14 +3,41 @@ name: Build InkForge Reader (Windows & Android)
 on:
   push:
     branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
   workflow_dispatch: # 允许在 GitHub Actions 网页端手动点按钮触发
 
 jobs:
+  # ==========================================
+  # 0. 前端类型检查、构建与核心自动化校验
+  # ==========================================
+  verify:
+    name: Typecheck, Build & Core Verify
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Typecheck and build web + server
+        run: npm run build
+
+      - name: Run core verification suite
+        run: npm run verify
   # ==========================================
   # 1. 编译 Windows (.exe / .msi)
   # ==========================================
   build-windows:
     name: Build Windows Installer
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
 
     steps:
@@ -50,6 +77,7 @@ jobs:
   # ==========================================
   build-android:
     name: Build Android APK
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
 
     steps:

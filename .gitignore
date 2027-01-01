@@ -17,3 +17,4 @@ src-tauri/gen/android/app/src/main/jniLibs/
 src-tauri/gen/android/build/
 src-tauri/gen/android/app/release/
 项目交接文档.md
+scripts/.verify-out/
