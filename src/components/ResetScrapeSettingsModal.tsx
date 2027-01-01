@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { RotateCcw, X } from 'lucide-react';
 import { DEFAULT_SCRAPE_SETTINGS } from '../lib/scrapeSettings';
@@ -8,28 +9,40 @@ interface ResetScrapeSettingsModalProps {
 }
 
 export function ResetScrapeSettingsModal({ onCancel, onConfirm }: ResetScrapeSettingsModalProps) {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCancel();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onCancel]);
+
   return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/35 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
       onClick={onCancel}
     >
       <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-label="还原初始设置"
         className="animate-slide-up safe-bottom w-full max-w-sm rounded-t-3xl border border-paper-line bg-[#fffefa] p-5 shadow-float sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-seal-soft text-seal">
-              <RotateCcw className="h-4 w-4" />
+              <RotateCcw className="h-4 w-4" aria-hidden="true" />
             </span>
             <h3 className="font-serif text-base font-bold text-brand">还原初始设置</h3>
           </div>
           <button
             type="button"
+            aria-label="关闭弹窗"
             onClick={onCancel}
             className="rounded-lg p-1 text-ink-400 transition hover:bg-paper-soft hover:text-brand"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 

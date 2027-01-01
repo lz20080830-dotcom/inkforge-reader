@@ -169,30 +169,35 @@ export const NativeReader = forwardRef<NativeReaderHandle, NativeReaderProps>(fu
     }
   }, [safeIndex, cancelPendingScroll]);
 
-  // 监听分页容器尺寸变化（用 rAF 节流避免 ResizeObserver loop 警告）
+  // 监听分页容器尺寸变化：window.resize 即时同步消除重排延迟，ResizeObserver 经 rAF 节流防 loop 警告
   useEffect(() => {
     if (!isPaginated) return;
     const el = viewportRef.current;
     if (!el) return;
     let rafId: number | null = null;
-    const updateSize = () => {
+    const syncSizeNow = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const w = Math.floor(rect.width);
+        const h = Math.floor(rect.height);
+        setViewportSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+      }
+    };
+    const scheduleSize = () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(() => {
         rafId = null;
-        const rect = el.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0) {
-          const w = Math.floor(rect.width);
-          const h = Math.floor(rect.height);
-          setViewportSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
-        }
+        syncSizeNow();
       });
     };
-    updateSize();
-    const ro = new ResizeObserver(updateSize);
+    syncSizeNow();
+    const ro = new ResizeObserver(scheduleSize);
     ro.observe(el);
+    window.addEventListener('resize', syncSizeNow);
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
       ro.disconnect();
+      window.removeEventListener('resize', syncSizeNow);
     };
   }, [isPaginated]);
 

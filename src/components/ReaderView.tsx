@@ -1545,7 +1545,22 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
                   role="menuitem"
                   onClick={() => {
                     setMoreMenuOpen(false);
-                    setEngineOverride(useFoliate ? 'native' : 'foliate');
+                    if (isBinaryFoliateBook) {
+                      onNotify('本书为原始电子书格式，仅支持 Foliate 引擎渲染', 'info');
+                      return;
+                    }
+                    const nextEng: 'foliate' | 'native' = useFoliate ? 'native' : 'foliate';
+                    setEngineOverride(nextEng);
+                    if (nextEng === 'foliate' && requiresNativeAnim) {
+                      onUpdateSettings({ ...settings, engine: 'foliate', pageTurnMode: 'slide' });
+                      onNotify('已切换为 Foliate 引擎（翻页效果已同步为平移）', 'info');
+                    } else {
+                      onUpdateSettings({ ...settings, engine: nextEng });
+                      onNotify(
+                        nextEng === 'foliate' ? '已切换为 Foliate 引擎' : '已切换为原生阅读引擎',
+                        'info'
+                      );
+                    }
                   }}
                   className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs font-medium transition hover:bg-black/5"
                 >
@@ -1578,31 +1593,33 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
       {/* 自动阅读轻量控制胶囊 */}
       {autoReadActive && !ttsActive && (
         <div
-          className={`safe-bottom fixed left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs shadow-float backdrop-blur-xl transition-all duration-200 ${
+          className={`safe-bottom fixed left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs shadow-float backdrop-blur-xl transition-all duration-200 ${
             chromeVisible ? 'bottom-[104px]' : 'bottom-4'
           }`}
           style={{ backgroundColor: `${theme.surface}f2`, borderColor: theme.border, color: theme.text }}
         >
-          <span className="h-2 w-2 animate-pulse rounded-full" style={{ backgroundColor: theme.accent }} />
-          <span>自动阅读 · {autoReadSpeed}档</span>
+          <span className="h-2 w-2 shrink-0 animate-pulse rounded-full" style={{ backgroundColor: theme.accent }} />
+          <span className="shrink-0">自动阅读 · {autoReadSpeed}档</span>
           <button
             type="button"
+            aria-label="减慢自动阅读速度"
             onClick={() => onUpdateSettings({ ...settings, autoReadSpeed: Math.max(1, autoReadSpeed - 1) })}
-            className="rounded px-1.5 py-0.5 font-mono hover:bg-black/10"
+            className="shrink-0 rounded px-1.5 py-0.5 font-mono hover:bg-black/10"
           >
             -
           </button>
           <button
             type="button"
+            aria-label="加快自动阅读速度"
             onClick={() => onUpdateSettings({ ...settings, autoReadSpeed: Math.min(10, autoReadSpeed + 1) })}
-            className="rounded px-1.5 py-0.5 font-mono hover:bg-black/10"
+            className="shrink-0 rounded px-1.5 py-0.5 font-mono hover:bg-black/10"
           >
             +
           </button>
           <button
             type="button"
             onClick={() => setAutoReadActive(false)}
-            className="rounded-full px-2 py-0.5 font-medium text-white"
+            className="shrink-0 rounded-full px-2.5 py-0.5 font-medium text-white"
             style={{ backgroundColor: theme.accent }}
           >
             停止
@@ -1744,6 +1761,7 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
                 </div>
                 <button
                   type="button"
+                  aria-label="关闭查词典弹窗"
                   onClick={() => setDictOpen(false)}
                   className="rounded-lg p-1 hover:bg-black/10"
                 >
@@ -1858,6 +1876,7 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
               <h3 className="font-serif text-base font-bold">段落高亮与批注</h3>
               <button
                 type="button"
+                aria-label="关闭批注编辑弹窗"
                 onClick={() => setActiveNoteEditor(null)}
                 className="rounded-lg p-1 hover:bg-black/10"
               >
@@ -2076,6 +2095,7 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
               <h3 className="font-serif text-base font-bold">页面与听书设置</h3>
               <button
                 type="button"
+                aria-label="关闭设置面板"
                 onClick={() => setDrawer(null)}
                 className="rounded-lg p-1 opacity-70 transition hover:bg-black/10 hover:opacity-100"
               >
@@ -2117,6 +2137,7 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
               </div>
               <button
                 type="button"
+                aria-label="关闭侧边抽屉"
                 onClick={() => setDrawer(null)}
                 className="rounded-lg p-1 transition hover:bg-black/10"
               >
@@ -2428,6 +2449,7 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
                           </button>
                           <button
                             type="button"
+                            aria-label="删除该书签"
                             onClick={() => handleDeleteBookmark(bm.id)}
                             className="rounded-lg p-1 opacity-60 transition hover:bg-black/10 hover:opacity-100"
                           >
@@ -2451,7 +2473,7 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
                       )}
                       {annotations.length === 0 ? (
                         <p className="py-10 text-center text-xs leading-relaxed" style={{ color: theme.muted }}>
-                          暂无批注，点击顶栏高亮笔图标开启批注模式，轻点任意段落即可高亮记笔记
+                          暂无批注，点击顶栏「⋯ → 段落批注高亮」开启批注模式，轻点任意段落即可高亮记笔记
                         </p>
                       ) : (
                         annotations.map((ann) => {
@@ -2494,6 +2516,7 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
                                 </button>
                                 <button
                                   type="button"
+                                  aria-label="删除该批注"
                                   onClick={() => handleDeleteAnnotation(ann.id)}
                                   className="rounded-lg p-1 opacity-60 hover:bg-black/10 hover:opacity-100"
                                 >

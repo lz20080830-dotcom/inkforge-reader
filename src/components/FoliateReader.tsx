@@ -374,16 +374,8 @@ export const FoliateReader = forwardRef<FoliateReaderHandle, FoliateReaderProps>
 
     mount();
 
-    const handleResize = () => {
-      if (viewRef.current) {
-        applyRendererAttributes(viewRef.current, settingsRef.current);
-      }
-    };
-    window.addEventListener('resize', handleResize);
-
     return () => {
       disposed = true;
-      window.removeEventListener('resize', handleResize);
       if (currentView) {
         try {
           currentView.close();
@@ -404,6 +396,31 @@ export const FoliateReader = forwardRef<FoliateReaderHandle, FoliateReaderProps>
       applyRendererAttributes(viewRef.current, settings);
     }
   }, [settings]);
+
+  // 动态响应窗口尺寸变化（桌面端与窄屏缩放时重算栏数与边距）
+  useEffect(() => {
+    let timer: number | null = null;
+    let rafId: number | null = null;
+    const onResize = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          if (viewRef.current) {
+            applyRendererAttributes(viewRef.current, settingsRef.current);
+          }
+        });
+      }, 60);
+    };
+    window.addEventListener('resize', onResize);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', onResize);
+    };
+  }, []);
 
   const theme = resolveThemePalette(settings);
 

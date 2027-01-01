@@ -677,18 +677,18 @@ export function ScraperView({ pendingScrape, onBookReady, onOpenBookById, onNoti
 
           <div className="mt-3 max-h-40 overflow-auto rounded-xl border border-paper-line/75 bg-paper/50 p-3 scrollbar-thin">
             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 md:grid-cols-3">
-              {catalog.chapters.slice(0, 30).map((ch) => (
+              {(catalog.chapters.length > 34 ? catalog.chapters.slice(0, 30) : catalog.chapters).map((ch) => (
                 <div key={ch.url} className="truncate text-xs text-ink-600">
                   <span className="mr-1.5 font-mono text-ink-400">{ch.index + 1}.</span>
                   {ch.title}
                 </div>
               ))}
-              {catalog.chapters.length > 30 && (
+              {catalog.chapters.length > 34 && (
                 <>
                   <div className="text-xs italic text-ink-400">
-                    …… 省略中间 {Math.max(0, catalog.chapters.length - 33)} 章
+                    …… 省略中间 {catalog.chapters.length - 33} 章
                   </div>
-                  {catalog.chapters.slice(Math.max(30, catalog.chapters.length - 3)).map((ch) => (
+                  {catalog.chapters.slice(catalog.chapters.length - 3).map((ch) => (
                     <div key={`tail-${ch.url}`} className="truncate text-xs text-ink-600">
                       <span className="mr-1.5 font-mono text-ink-400">{ch.index + 1}.</span>
                       {ch.title}
@@ -902,10 +902,10 @@ export function ScraperView({ pendingScrape, onBookReady, onOpenBookById, onNoti
                   return (
                     <div
                       key={task.id}
-                      className="rounded-xl border border-paper-line/85 bg-paper/55 p-3 text-xs"
+                      className="min-w-0 overflow-hidden rounded-xl border border-paper-line/85 bg-paper/55 p-3 text-xs"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
                           <span
                             className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${badge.cls}`}
                           >
@@ -924,149 +924,112 @@ export function ScraperView({ pendingScrape, onBookReady, onOpenBookById, onNoti
                               第 {task.startChap}-{task.endChap} 章
                             </span>
                           )}
-                          {task.cachedChaptersCount && task.cachedChaptersCount > 0 && task.status !== 'done' && (
+                          {(task.cachedChaptersCount ?? 0) > 0 && task.status !== 'done' && (
                             <span className="shrink-0 rounded-full bg-jade/10 px-2 py-0.5 font-mono text-[10px] font-medium text-jade">
                               缓存 {task.cachedChaptersCount} 章
                             </span>
                           )}
                         </div>
 
-                        <div className="flex shrink-0 flex-wrap items-center gap-1">
-                          {isQueued && qIdx > 0 && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => moveQueueTask(task.id, 'top')}
-                                className="rounded-lg border border-paper-line bg-paper-card p-1 text-ink-600 hover:border-brand/40 hover:text-brand"
-                                title="置顶优先下载"
-                              >
-                                <ChevronsUp className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => moveQueueTask(task.id, 'up')}
-                                className="rounded-lg border border-paper-line bg-paper-card p-1 text-ink-600 hover:border-brand/40 hover:text-brand"
-                                title="上移一位"
-                              >
-                                <ArrowUp className="h-3.5 w-3.5" />
-                              </button>
-                            </>
-                          )}
-                          {isQueued && qIdx >= 0 && qIdx < queuedIds.length - 1 && (
-                            <button
-                              type="button"
-                              onClick={() => moveQueueTask(task.id, 'down')}
-                              className="rounded-lg border border-paper-line bg-paper-card p-1 text-ink-600 hover:border-brand/40 hover:text-brand"
-                              title="下移一位"
-                            >
-                              <ArrowDown className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                          {isActive && (
-                            <button
-                              type="button"
-                              onClick={() => togglePauseQueueTask(task.id)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-paper-deep bg-paper-card px-2 py-1 text-[11px] text-brand hover:bg-paper-soft"
-                            >
-                              {task.status === 'paused' ? (
-                                <Play className="h-3 w-3" />
-                              ) : (
-                                <Pause className="h-3 w-3" />
-                              )}
-                              <span>{task.status === 'paused' ? '继续' : '暂停'}</span>
-                            </button>
-                          )}
-                          {(isActive || isCataloging || isQueued) && (
-                            <button
-                              type="button"
-                              onClick={() => cancelQueueTask(task.id)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-seal/30 bg-seal-soft px-2 py-1 text-[11px] text-seal"
-                            >
-                              <Square className="h-3 w-3" />
-                              <span>取消</span>
-                            </button>
-                          )}
-                          {(task.status === 'error' || task.status === 'cancelled') && (
-                            <button
-                              type="button"
-                              onClick={() => retryQueueTask(task.id)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-brand/30 bg-brand-soft px-2 py-1 text-[11px] font-medium text-brand hover:bg-brand hover:text-paper"
-                            >
-                              <RotateCw className="h-3 w-3" />
-                              <span>重试</span>
-                            </button>
-                          )}
-                          {task.status === 'done' && task.resultBook && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => onBookReady(task.resultBook!, true)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-brand px-2.5 py-1 text-[11px] font-medium text-paper hover:bg-brand-hover"
-                              >
-                                <BookOpenCheck className="h-3 w-3" />
-                                <span>阅读</span>
-                              </button>
-                              {(task.resultBook.kind === 'comic'
-                                ? (['cbz', 'epub', 'html'] as ExportFormat[])
-                                : (['epub', 'txt', 'md', 'html'] as ExportFormat[])
-                              ).map((fmt) => (
-                                <button
-                                  key={fmt}
-                                  type="button"
-                                  disabled={exportingKey === `${task.id}:${fmt}`}
-                                  onClick={() => handleQueueExport(task.id, task.resultBook!, fmt)}
-                                  className="inline-flex items-center gap-0.5 rounded-lg border border-paper-deep bg-paper-card px-2 py-1 text-[10px] font-medium uppercase text-brand hover:bg-paper-soft disabled:opacity-50"
-                                >
-                                  <Download className="h-2.5 w-2.5" />
-                                  <span>{fmt}</span>
-                                </button>
-                              ))}
-                              {isAndroid && (
+                        {task.status !== 'done' && (
+                          <div className="flex shrink-0 flex-wrap items-center gap-1">
+                            {isQueued && qIdx > 0 && (
+                              <>
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    handleQueueExport(
-                                      task.id,
-                                      task.resultBook!,
-                                      task.resultBook!.kind === 'comic' ? 'cbz' : 'epub',
-                                      true
-                                    )
-                                  }
-                                  className="inline-flex items-center gap-1 rounded-lg border border-seal/30 bg-seal-soft px-2 py-1 text-[10px] font-medium text-seal"
+                                  onClick={() => moveQueueTask(task.id, 'top')}
+                                  className="rounded-lg border border-paper-line bg-paper-card p-1 text-ink-600 hover:border-brand/40 hover:text-brand"
+                                  title="置顶优先下载"
+                                  aria-label="置顶优先下载"
                                 >
-                                  <Share2 className="h-2.5 w-2.5" />
-                                  <span>分享</span>
+                                  <ChevronsUp className="h-3.5 w-3.5" />
                                 </button>
-                              )}
-                            </>
-                          )}
-                          {task.logs.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => setExpandedTaskLogId(isLogsOpen ? null : task.id)}
-                              className={`rounded-lg border px-1.5 py-1 text-[10px] transition ${
-                                isLogsOpen
-                                  ? 'border-brand bg-brand text-paper'
-                                  : 'border-paper-line bg-paper-card text-ink-500 hover:text-brand'
-                              }`}
-                              title="查看抓取日志"
-                            >
-                              <Terminal className="h-3 w-3" />
-                            </button>
-                          )}
-                          {task.status !== 'running' &&
-                            task.status !== 'catalog' &&
-                            task.status !== 'packing' && (
+                                <button
+                                  type="button"
+                                  onClick={() => moveQueueTask(task.id, 'up')}
+                                  className="rounded-lg border border-paper-line bg-paper-card p-1 text-ink-600 hover:border-brand/40 hover:text-brand"
+                                  title="上移一位"
+                                  aria-label="上移一位"
+                                >
+                                  <ArrowUp className="h-3.5 w-3.5" />
+                                </button>
+                              </>
+                            )}
+                            {isQueued && qIdx >= 0 && qIdx < queuedIds.length - 1 && (
                               <button
                                 type="button"
-                                onClick={() => removeQueueTask(task.id)}
-                                className="rounded-lg p-1 text-ink-400 hover:bg-seal-soft hover:text-seal"
-                                title="移除任务"
+                                onClick={() => moveQueueTask(task.id, 'down')}
+                                className="rounded-lg border border-paper-line bg-paper-card p-1 text-ink-600 hover:border-brand/40 hover:text-brand"
+                                title="下移一位"
+                                aria-label="下移一位"
                               >
-                                <Trash2 className="h-3.5 w-3.5" />
+                                <ArrowDown className="h-3.5 w-3.5" />
                               </button>
                             )}
-                        </div>
+                            {isActive && (
+                              <button
+                                type="button"
+                                onClick={() => togglePauseQueueTask(task.id)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-paper-deep bg-paper-card px-2 py-1 text-[11px] text-brand hover:bg-paper-soft"
+                              >
+                                {task.status === 'paused' ? (
+                                  <Play className="h-3 w-3" />
+                                ) : (
+                                  <Pause className="h-3 w-3" />
+                                )}
+                                <span>{task.status === 'paused' ? '继续' : '暂停'}</span>
+                              </button>
+                            )}
+                            {(isActive || isCataloging || isQueued) && (
+                              <button
+                                type="button"
+                                onClick={() => cancelQueueTask(task.id)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-seal/30 bg-seal-soft px-2 py-1 text-[11px] text-seal"
+                              >
+                                <Square className="h-3 w-3" />
+                                <span>取消</span>
+                              </button>
+                            )}
+                            {(task.status === 'error' || task.status === 'cancelled') && (
+                              <button
+                                type="button"
+                                onClick={() => retryQueueTask(task.id)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-brand/30 bg-brand-soft px-2 py-1 text-[11px] font-medium text-brand hover:bg-brand hover:text-paper"
+                              >
+                                <RotateCw className="h-3 w-3" />
+                                <span>重试</span>
+                              </button>
+                            )}
+                            {task.logs.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedTaskLogId(isLogsOpen ? null : task.id)}
+                                className={`rounded-lg border px-1.5 py-1 text-[10px] transition ${
+                                  isLogsOpen
+                                    ? 'border-brand bg-brand text-paper'
+                                    : 'border-paper-line bg-paper-card text-ink-500 hover:text-brand'
+                                }`}
+                                title="查看抓取日志"
+                                aria-label="查看抓取日志"
+                              >
+                                <Terminal className="h-3 w-3" />
+                              </button>
+                            )}
+                            {task.status !== 'running' &&
+                              task.status !== 'catalog' &&
+                              task.status !== 'packing' && (
+                                <button
+                                  type="button"
+                                  onClick={() => removeQueueTask(task.id)}
+                                  className="rounded-lg p-1 text-ink-400 hover:bg-seal-soft hover:text-seal"
+                                  title="移除任务"
+                                  aria-label="移除任务"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                          </div>
+                        )}
                       </div>
 
                       <div className="mt-2 flex items-center gap-2.5">
@@ -1098,6 +1061,77 @@ export function ScraperView({ pendingScrape, onBookReady, onOpenBookById, onNoti
                       <div className="mt-1 truncate text-[11px] text-ink-400">
                         {task.error || task.progress.currentTitle}
                       </div>
+
+                      {task.status === 'done' && task.resultBook && (
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-paper-line/60 pt-2">
+                          <button
+                            type="button"
+                            onClick={() => onBookReady(task.resultBook!, true)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-brand px-2.5 py-1 text-[11px] font-medium text-paper hover:bg-brand-hover"
+                          >
+                            <BookOpenCheck className="h-3 w-3" />
+                            <span>阅读</span>
+                          </button>
+                          {(task.resultBook.kind === 'comic'
+                            ? (['cbz', 'epub', 'html'] as ExportFormat[])
+                            : (['epub', 'txt', 'md', 'html'] as ExportFormat[])
+                          ).map((fmt) => (
+                            <button
+                              key={fmt}
+                              type="button"
+                              disabled={exportingKey === `${task.id}:${fmt}`}
+                              onClick={() => handleQueueExport(task.id, task.resultBook!, fmt)}
+                              className="inline-flex items-center gap-0.5 rounded-lg border border-paper-line bg-paper-card px-2 py-1 text-[10px] font-medium uppercase text-brand hover:border-brand/40 hover:bg-paper-soft disabled:opacity-50"
+                            >
+                              <Download className="h-2.5 w-2.5" />
+                              <span>{fmt}</span>
+                            </button>
+                          ))}
+                          {isAndroid && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleQueueExport(
+                                  task.id,
+                                  task.resultBook!,
+                                  task.resultBook!.kind === 'comic' ? 'cbz' : 'epub',
+                                  true
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-seal/30 bg-seal-soft px-2 py-1 text-[10px] font-medium text-seal"
+                            >
+                              <Share2 className="h-2.5 w-2.5" />
+                              <span>分享</span>
+                            </button>
+                          )}
+                          <div className="ml-auto flex items-center gap-1">
+                            {task.logs.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedTaskLogId(isLogsOpen ? null : task.id)}
+                                className={`rounded-lg border px-1.5 py-1 text-[10px] transition ${
+                                  isLogsOpen
+                                    ? 'border-brand bg-brand text-paper'
+                                    : 'border-paper-line bg-paper-card text-ink-500 hover:text-brand'
+                                }`}
+                                title="查看抓取日志"
+                                aria-label="查看抓取日志"
+                              >
+                                <Terminal className="h-3 w-3" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => removeQueueTask(task.id)}
+                              className="rounded-lg p-1 text-ink-400 hover:bg-seal-soft hover:text-seal"
+                              title="移除任务"
+                              aria-label="移除任务"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       {isLogsOpen && task.logs.length > 0 && (
                         <div className="mt-2.5 max-h-40 overflow-auto rounded-lg bg-[#171b22] p-2.5 font-mono text-[11px] leading-relaxed text-ink-100 scrollbar-thin">
@@ -1337,8 +1371,9 @@ export function ScraperView({ pendingScrape, onBookReady, onOpenBookById, onNoti
           onCancel={() => setShowResetConfirm(false)}
           onConfirm={() => {
             resetScrapeSettings();
+            setRuleId('auto');
             setShowResetConfirm(false);
-            onNotify('已还原为初始设置（3 线程 / 150ms / 同时下载 2 本 / 搜书 8 线程）', 'success');
+            onNotify('已还原为初始设置（自动匹配规则 / 3 线程 / 150ms / 同时下载 2 本 / 搜书 8 线程）', 'success');
           }}
         />
       )}

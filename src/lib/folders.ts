@@ -292,14 +292,45 @@ export function buildShelfDisplayItems(
     };
   }
 
-  // 2. 搜索态、筛选态或用户关闭折叠时，展示全局平铺结果（能搜出文件夹内的书）
+  // 2. 搜索态、筛选态或用户关闭折叠时，展示全局平铺结果（能搜出文件夹内的书；置顶筛选同时展示置顶文件夹）
   if (q !== '' || opts.activeFilter !== 'all' || !opts.collapseFolders) {
     const matched = books.filter(
       (b) => matchesShelfFilter(b, opts.activeFilter) && matchesSearchQuery(b, q)
     );
+    let pinnedFolderCards: FolderCardSummary[] = [];
+    if (opts.activeFilter === 'pinned' && q === '' && opts.collapseFolders) {
+      const mergedForPin = mergeFoldersWithBooks(folders, books);
+      const pinnedFolders = mergedForPin.filter((f) => f.pinned);
+      if (pinnedFolders.length > 0) {
+        const groupedPinMap = new Map<string, BookRecord[]>();
+        for (const b of books) {
+          const g = normalizeFolderName(b.group || '');
+          if (!g) continue;
+          const arr = groupedPinMap.get(g) || [];
+          arr.push(b);
+          groupedPinMap.set(g, arr);
+        }
+        pinnedFolderCards = pinnedFolders
+          .sort((a, b) => b.updatedAt - a.updatedAt)
+          .map((folder) => {
+            const members = sortShelfBooks(groupedPinMap.get(folder.name) || [], 'recent');
+            const latestBookTs = members.reduce(
+              (max, b) => Math.max(max, b.lastReadAt || b.updatedAt || b.createdAt || 0),
+              0
+            );
+            return {
+              folder,
+              books: members,
+              count: members.length,
+              previewBooks: members.slice(0, 4),
+              latestActivityAt: Math.max(folder.updatedAt || 0, latestBookTs),
+            };
+          });
+      }
+    }
     return {
       mode: 'flat',
-      folderCards: [],
+      folderCards: pinnedFolderCards,
       visibleBooks: sortShelfBooks(matched, opts.sortBy),
     };
   }

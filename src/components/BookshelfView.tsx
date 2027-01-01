@@ -31,6 +31,7 @@ import type { BookRecord, BookshelfFolder, ExportFormat } from '../types';
 import { BookCover } from './BookCover';
 import { LocalImportModal } from './LocalImportModal';
 import { BackupModal } from './BackupModal';
+import { ConfirmDialog } from './ConfirmDialog';
 import { importLocalFilesFromFile, isSupportedBookFileName } from '../lib/importer';
 import { saveExportedBook } from '../lib/clientExporter';
 import { createSampleBook } from '../lib/sampleBook';
@@ -217,7 +218,17 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
 
     const [importing, setImporting] = useState(false);
     const [loadingSample, setLoadingSample] = useState(false);
-    const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
+    const [cardMenu, setCardMenu] = useState<
+      | { kind: 'book'; book: BookRecord; rect: { left: number; right: number; top: number; bottom: number } }
+      | { kind: 'folder'; summary: FolderCardSummary; rect: { left: number; right: number; top: number; bottom: number } }
+      | null
+    >(null);
+    const [confirmDialog, setConfirmDialog] = useState<{
+      title: string;
+      message: string;
+      confirmLabel?: string;
+      onConfirm: () => void;
+    } | null>(null);
     const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
     const [isDragging, setIsDragging] = useState(false);
     const dragCounterRef = useRef(0);
@@ -262,7 +273,7 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
 
     useEffect(() => {
       const closeMenu = () => {
-        setMenuOpenId(null);
+        setCardMenu(null);
         setHeaderMenuOpen(false);
       };
       const onKey = (e: KeyboardEvent) => {
@@ -281,12 +292,16 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
       ref,
       () => ({
         handleBack: () => {
+          if (confirmDialog) {
+            setConfirmDialog(null);
+            return true;
+          }
           if (headerMenuOpen) {
             setHeaderMenuOpen(false);
             return true;
           }
-          if (menuOpenId) {
-            setMenuOpenId(null);
+          if (cardMenu) {
+            setCardMenu(null);
             return true;
           }
           if (importModalOpen) {
@@ -323,8 +338,9 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
         },
       }),
       [
+        confirmDialog,
         headerMenuOpen,
-        menuOpenId,
+        cardMenu,
         importModalOpen,
         backupModalOpen,
         folderModalState,
@@ -415,14 +431,14 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
     };
 
     const openCreateFolderModal = () => {
-      setMenuOpenId(null);
+      setCardMenu(null);
       setFolderNameDraft('');
       setFolderPickBookIds(new Set());
       setFolderModalState({ mode: 'create' });
     };
 
     const openRenameFolderModal = (folderName: string) => {
-      setMenuOpenId(null);
+      setCardMenu(null);
       setFolderNameDraft(folderName);
       setFolderPickBookIds(new Set());
       setFolderModalState({ mode: 'rename', oldName: folderName });
@@ -484,7 +500,7 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
     };
 
     const handleToggleFolderPinned = (folderName: string) => {
-      setMenuOpenId(null);
+      setCardMenu(null);
       const target = allFolders.find((f) => f.name === folderName);
       const next = toggleFolderPin(allFolders, folderName);
       persistFolders(next);
@@ -494,29 +510,37 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
       );
     };
 
-    const handleDissolveFolder = async (folderName: string) => {
-      setMenuOpenId(null);
+    const handleDissolveFolder = (folderName: string) => {
+      setCardMenu(null);
       const count = books.filter((b) => normalizeFolderName(b.group || '') === folderName).length;
       const tip =
         count > 0
-          ? `确定解散文件夹「${folderName}」吗？\n文件夹内的 ${count} 本书籍不会删除，将全部放回主书架。`
+          ? `确定解散文件夹「${folderName}」吗？文件夹内的 ${count} 本书籍不会删除，将全部放回主书架。`
           : `确定删除空文件夹「${folderName}」吗？`;
-      if (!window.confirm(tip)) return;
-
-      const { folders: nextFolders, changedBooks } = dissolveFolder(allFolders, books, folderName);
-      persistFolders(nextFolders);
-      if (changedBooks.length > 0) {
-        await onUpdateBooksBulk(changedBooks);
-      }
-      if (openFolderName === folderName) {
-        setOpenFolderName(null);
-      }
-      onNotify(
-        count > 0
-          ? `已解散「${folderName}」，${count} 本书籍已放回主书架`
-          : `已移除空文件夹「${folderName}」`,
-        'info'
-      );
+      setConfirmDialog({
+        title: count > 0 ? '解散文件夹' : '删除文件夹',
+        message: tip,
+        confirmLabel: count > 0 ? '确认解散' : '确认删除',
+        onConfirm: () => {
+          setConfirmDialog(null);
+          void (async () => {
+            const { folders: nextFolders, changedBooks } = dissolveFolder(allFolders, books, folderName);
+            persistFolders(nextFolders);
+            if (changedBooks.length > 0) {
+              await onUpdateBooksBulk(changedBooks);
+            }
+            if (openFolderName === folderName) {
+              setOpenFolderName(null);
+            }
+            onNotify(
+              count > 0
+                ? `已解散「${folderName}」，${count} 本书籍已放回主书架`
+                : `已移除空文件夹「${folderName}」`,
+              'info'
+            );
+          })();
+        },
+      });
     };
 
     const handleMoveBooksToFolder = async (targetFolderName: string | undefined) => {
@@ -585,23 +609,26 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
       onNotify(`已将 ${changed.length} 本书籍移出文件夹，放回主书架`, 'info');
     };
 
-    const handleBatchDelete = async () => {
+    const handleBatchDelete = () => {
       if (selectedBooks.length === 0) return;
-      if (
-        !window.confirm(
-          `确定从书架永久移除已选中的 ${selectedBooks.length} 本书籍吗？此操作无法撤销。`
-        )
-      ) {
-        return;
-      }
       const ids = selectedBooks.map((b) => b.id);
-      await onDeleteBooksBulk(ids);
-      setSelectedBookIds(new Set());
-      onNotify(`已批量移除 ${ids.length} 本书籍`, 'info');
+      setConfirmDialog({
+        title: '批量移除书籍',
+        message: `确定从书架永久移除已选中的 ${ids.length} 本书籍吗？此操作无法撤销。`,
+        confirmLabel: `移除 (${ids.length})`,
+        onConfirm: () => {
+          setConfirmDialog(null);
+          void (async () => {
+            await onDeleteBooksBulk(ids);
+            setSelectedBookIds(new Set());
+            onNotify(`已批量移除 ${ids.length} 本书籍`, 'info');
+          })();
+        },
+      });
     };
 
     const handleTogglePin = async (book: BookRecord) => {
-      setMenuOpenId(null);
+      setCardMenu(null);
       const nextPinned = !book.pinned;
       await onImportBook({ ...book, pinned: nextPinned });
       onNotify(nextPinned ? `已置顶《${book.title}》` : `已取消置顶《${book.title}》`, 'info');
@@ -659,7 +686,7 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
     };
 
     const handleExport = async (book: BookRecord, format: ExportFormat) => {
-      setMenuOpenId(null);
+      setCardMenu(null);
       try {
         const full = await hydrateBook(book);
         const res = await saveExportedBook(full, format);
@@ -672,7 +699,7 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
     };
 
     const handleCheckSingleBookUpdate = async (book: BookRecord) => {
-      setMenuOpenId(null);
+      setCardMenu(null);
       if (!book.sourceUrl || busyBookId) return;
       setBusyBookId(book.id);
       try {
@@ -693,7 +720,7 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
     };
 
     const handleRetrySingleBookFailed = async (book: BookRecord) => {
-      setMenuOpenId(null);
+      setCardMenu(null);
       if (!book.sourceUrl || busyBookId) return;
       setBusyBookId(book.id);
       try {
@@ -750,11 +777,20 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
       }
     };
 
-    const handleDelete = async (book: BookRecord) => {
-      setMenuOpenId(null);
-      if (!window.confirm(`确定从书架移除《${book.title}》吗？`)) return;
-      await onDeleteBook(book.id);
-      onNotify(`已移除《${book.title}》`, 'info');
+    const handleDelete = (book: BookRecord) => {
+      setCardMenu(null);
+      setConfirmDialog({
+        title: '移除书籍',
+        message: `确定从书架移除《${book.title}》吗？移除后本地阅读记录将一并清除。`,
+        confirmLabel: '确认移除',
+        onConfirm: () => {
+          setConfirmDialog(null);
+          void (async () => {
+            await onDeleteBook(book.id);
+            onNotify(`已移除《${book.title}》`, 'info');
+          })();
+        },
+      });
     };
 
     const handleDragEnter = (e: React.DragEvent) => {
@@ -788,7 +824,7 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
     };
 
     const handleEnterFolder = (folderName: string) => {
-      setMenuOpenId(null);
+      setCardMenu(null);
       setOpenFolderName(folderName);
       setSelectedBookIds(new Set());
     };
@@ -796,65 +832,42 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
     const renderFolderGridCard = (summary: FolderCardSummary) => {
       const { folder, previewBooks, count } = summary;
       const menuId = `folder:${folder.name}`;
-      const isMenuOpen = menuOpenId === menuId;
+      const isMenuOpen = cardMenu?.kind === 'folder' && cardMenu.summary.folder.name === folder.name;
       return (
         <div
           key={menuId}
-          className={`group relative flex flex-col ${isMenuOpen ? 'z-40' : 'z-0'}`}
+          className="group relative flex flex-col"
         >
-          {/* 文件夹右上角操作菜单 */}
+          {/* 文件夹右上角操作菜单触发器 */}
           <div
-            className="absolute right-1.5 top-3.5 z-30"
+            className="absolute right-1.5 top-3.5 z-20"
             onClick={(e) => e.stopPropagation()}
           >
             <button
               type="button"
               title="文件夹操作"
-              onClick={() => setMenuOpenId(isMenuOpen ? null : menuId)}
-              className={`flex h-7 w-7 items-center justify-center rounded-full border border-paper-deep/60 bg-[#fffefa]/90 text-ink-600 shadow-sm backdrop-blur-md transition hover:bg-brand hover:text-paper ${
+              aria-label={`文件夹「${folder.name}」更多操作`}
+              aria-haspopup="menu"
+              aria-expanded={isMenuOpen}
+              onClick={(e) => {
+                setHeaderMenuOpen(false);
+                if (isMenuOpen) {
+                  setCardMenu(null);
+                } else {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setCardMenu({
+                    kind: 'folder',
+                    summary,
+                    rect: { left: r.left, right: r.right, top: r.top, bottom: r.bottom },
+                  });
+                }
+              }}
+              className={`flex h-7 w-7 items-center justify-center rounded-full border border-paper-deep/60 bg-[#fffefa]/95 text-ink-600 shadow-sm transition hover:bg-brand hover:text-paper ${
                 isMenuOpen ? 'opacity-100' : 'opacity-90 md:opacity-0 md:group-hover:opacity-100'
               }`}
             >
-              <MoreHorizontal className="h-4 w-4" />
+              <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
             </button>
-
-            {isMenuOpen && (
-              <div className="animate-fade-in absolute right-0 top-9 z-50 w-36 overflow-hidden rounded-xl border border-paper-line bg-[#fffefa] py-1 shadow-float">
-                <button
-                  type="button"
-                  onClick={() => handleEnterFolder(folder.name)}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-brand hover:bg-paper-soft"
-                >
-                  <FolderOpen className="h-3.5 w-3.5 text-seal" />
-                  <span>打开文件夹</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openRenameFolderModal(folder.name)}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-700 hover:bg-paper-soft hover:text-brand"
-                >
-                  <Pencil className="h-3.5 w-3.5 text-ink-400" />
-                  <span>重命名</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleToggleFolderPinned(folder.name)}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-700 hover:bg-paper-soft hover:text-brand"
-                >
-                  <Pin className="h-3.5 w-3.5 text-ink-400" />
-                  <span>{folder.pinned ? '取消置顶' : '置顶文件夹'}</span>
-                </button>
-                <div className="my-1 h-px bg-paper-line/80" />
-                <button
-                  type="button"
-                  onClick={() => handleDissolveFolder(folder.name)}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-seal hover:bg-seal-soft"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>{count > 0 ? '解散文件夹' : '删除文件夹'}</span>
-                </button>
-              </div>
-            )}
           </div>
 
           <button
@@ -889,13 +902,13 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
 
     const renderBookGridCard = (book: BookRecord) => {
       const pct = Math.round((book.progress?.fraction ?? 0) * 100);
-      const isMenuOpen = menuOpenId === book.id;
+      const isMenuOpen = cardMenu?.kind === 'book' && cardMenu.book.id === book.id;
       const isSelected = selectedBookIds.has(book.id);
 
       return (
         <div
           key={book.id}
-          className={`group relative flex flex-col ${isMenuOpen ? 'z-40' : 'z-0'}`}
+          className="group relative flex flex-col"
         >
           {/* 批量选择模式勾选角标 */}
           {batchMode && (
@@ -919,98 +932,34 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
           {/* 右上角圆润悬浮更多按钮 */}
           {!batchMode && (
             <div
-              className="absolute right-1.5 top-1.5 z-30"
+              className="absolute right-1.5 top-1.5 z-20"
               onClick={(e) => e.stopPropagation()}
             >
               <button
                 type="button"
                 title="更多操作"
-                onClick={() => setMenuOpenId(isMenuOpen ? null : book.id)}
-                className={`flex h-7 w-7 items-center justify-center rounded-full border border-white/30 bg-[#1c2330]/60 text-white backdrop-blur-md transition hover:bg-[#1c2330]/85 ${
+                aria-label={`《${book.title}》更多操作`}
+                aria-haspopup="menu"
+                aria-expanded={isMenuOpen}
+                onClick={(e) => {
+                  setHeaderMenuOpen(false);
+                  if (isMenuOpen) {
+                    setCardMenu(null);
+                  } else {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    setCardMenu({
+                      kind: 'book',
+                      book,
+                      rect: { left: r.left, right: r.right, top: r.top, bottom: r.bottom },
+                    });
+                  }
+                }}
+                className={`flex h-7 w-7 items-center justify-center rounded-full border border-white/30 bg-[#1c2330]/65 text-white backdrop-blur-md transition hover:bg-[#1c2330]/90 ${
                   isMenuOpen ? 'opacity-100' : 'opacity-90 md:opacity-0 md:group-hover:opacity-100'
                 }`}
               >
-                <MoreHorizontal className="h-4 w-4" />
+                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
               </button>
-
-              {isMenuOpen && (
-                <div className="animate-fade-in absolute right-0 top-9 z-50 w-36 overflow-hidden rounded-xl border border-paper-line bg-[#fffefa] py-1 shadow-float">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpenId(null);
-                      onOpenBook(book);
-                    }}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-brand hover:bg-paper-soft"
-                  >
-                    <BookOpen className="h-3.5 w-3.5 text-seal" />
-                    <span>{pct > 0 ? '继续阅读' : '开始阅读'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleTogglePin(book)}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-700 hover:bg-paper-soft hover:text-brand"
-                  >
-                    <Pin className="h-3.5 w-3.5 text-ink-400" />
-                    <span>{book.pinned ? '取消置顶' : '置顶书籍'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpenId(null);
-                      setNewMoveFolderDraft('');
-                      setMoveTargetBooks([book]);
-                    }}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-700 hover:bg-paper-soft hover:text-brand"
-                  >
-                    <FolderInput className="h-3.5 w-3.5 text-ink-400" />
-                    <span>移至文件夹</span>
-                  </button>
-                  {book.sourceUrl && (
-                    <button
-                      type="button"
-                      disabled={busyBookId === book.id}
-                      onClick={() => void handleCheckSingleBookUpdate(book)}
-                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-700 hover:bg-paper-soft hover:text-brand disabled:opacity-50"
-                    >
-                      <RefreshCw className={`h-3.5 w-3.5 text-seal ${busyBookId === book.id ? 'animate-spin' : ''}`} />
-                      <span>检查更新（追更）</span>
-                    </button>
-                  )}
-                  {book.sourceUrl && (book.failedChapterCount ?? 0) > 0 && (
-                    <button
-                      type="button"
-                      disabled={busyBookId === book.id}
-                      onClick={() => void handleRetrySingleBookFailed(book)}
-                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-seal hover:bg-seal-soft disabled:opacity-50"
-                    >
-                      <Wrench className="h-3.5 w-3.5" />
-                      <span>补抓 {book.failedChapterCount} 失败章</span>
-                    </button>
-                  )}
-                  <div className="my-1 h-px bg-paper-line/80" />
-                  {getExportOptions(book).map((opt) => (
-                    <button
-                      key={opt.fmt}
-                      type="button"
-                      onClick={() => handleExport(book, opt.fmt)}
-                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-700 hover:bg-paper-soft hover:text-brand"
-                    >
-                      <Download className="h-3.5 w-3.5 text-ink-400" />
-                      <span>{opt.label}</span>
-                    </button>
-                  ))}
-                  <div className="my-1 h-px bg-paper-line/80" />
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(book)}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-seal hover:bg-seal-soft"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>移除书籍</span>
-                  </button>
-                </div>
-              )}
             </div>
           )}
 
@@ -1191,7 +1140,7 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
                 aria-expanded={headerMenuOpen}
                 title="更多书架操作"
                 onClick={() => {
-                  setMenuOpenId(null);
+                  setCardMenu(null);
                   setHeaderMenuOpen((v) => !v);
                 }}
                 className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border bg-paper-card/95 text-brand shadow-card transition hover:border-brand/40 hover:bg-paper-soft ${
@@ -1799,6 +1748,9 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
               onClick={() => setFolderModalState(null)}
             >
               <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={folderModalState.mode === 'create' ? '新建书架文件夹' : '重命名文件夹'}
                 className="animate-slide-up safe-bottom w-full max-w-md rounded-t-3xl border border-paper-line bg-[#fffefa] p-5 shadow-float sm:rounded-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
@@ -1808,10 +1760,11 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
                   </h3>
                   <button
                     type="button"
+                    aria-label="关闭弹窗"
                     onClick={() => setFolderModalState(null)}
                     className="rounded-lg p-1 text-ink-400 hover:bg-paper-soft"
                   >
-                    <X className="h-4 w-4" />
+                    <X className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
 
@@ -1925,6 +1878,9 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
               onClick={() => setMoveTargetBooks(null)}
             >
               <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="移至文件夹"
                 className="animate-slide-up safe-bottom w-full max-w-sm rounded-t-3xl border border-paper-line bg-[#fffefa] p-5 shadow-float sm:rounded-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
@@ -1932,10 +1888,11 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
                   <h3 className="font-serif text-base font-bold text-brand">移至文件夹</h3>
                   <button
                     type="button"
+                    aria-label="关闭弹窗"
                     onClick={() => setMoveTargetBooks(null)}
                     className="rounded-lg p-1 text-ink-400 hover:bg-paper-soft"
                   >
-                    <X className="h-4 w-4" />
+                    <X className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
 
@@ -2023,6 +1980,9 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
               onClick={() => setAddBooksToFolderOpen(false)}
             >
               <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={`添加书籍至「${openFolderName}」`}
                 className="animate-slide-up safe-bottom w-full max-w-md rounded-t-3xl border border-paper-line bg-[#fffefa] p-5 shadow-float sm:rounded-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
@@ -2032,10 +1992,11 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
                   </h3>
                   <button
                     type="button"
+                    aria-label="关闭弹窗"
                     onClick={() => setAddBooksToFolderOpen(false)}
                     className="rounded-lg p-1 text-ink-400 hover:bg-paper-soft"
                   >
-                    <X className="h-4 w-4" />
+                    <X className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
 
@@ -2117,6 +2078,215 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
           />
         )}
 
+        {/* 卡片操作菜单（Portal：移动端底部抽屉防任何边缘裁切，桌面端视口钳制浮窗） */}
+        {cardMenu &&
+          createPortal(
+            (() => {
+              const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 640;
+              const menuW = 172;
+              const estH = cardMenu.kind === 'folder' ? 185 : 320;
+              const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+              const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+              const clampedLeft = Math.max(8, Math.min(cardMenu.rect.right - menuW, vw - menuW - 8));
+              const openAbove = cardMenu.rect.bottom + estH + 12 > vh && cardMenu.rect.top > estH + 12;
+              const clampedTop = openAbove
+                ? Math.max(8, cardMenu.rect.top - estH - 6)
+                : Math.min(vh - estH - 8, cardMenu.rect.bottom + 6);
+
+              const renderMenuItems = () => {
+                if (cardMenu.kind === 'folder') {
+                  const { folder, count } = cardMenu.summary;
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleEnterFolder(folder.name)}
+                        className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-xs font-medium text-brand hover:bg-paper-soft sm:px-3.5 sm:py-2"
+                      >
+                        <FolderOpen className="h-4 w-4 text-seal sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                        <span>打开文件夹</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => openRenameFolderModal(folder.name)}
+                        className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-xs text-ink-700 hover:bg-paper-soft hover:text-brand sm:px-3.5 sm:py-2"
+                      >
+                        <Pencil className="h-4 w-4 text-ink-400 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                        <span>重命名</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleToggleFolderPinned(folder.name)}
+                        className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-xs text-ink-700 hover:bg-paper-soft hover:text-brand sm:px-3.5 sm:py-2"
+                      >
+                        <Pin className="h-4 w-4 text-ink-400 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                        <span>{folder.pinned ? '取消置顶' : '置顶文件夹'}</span>
+                      </button>
+                      <div className="my-1 h-px bg-paper-line/80" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleDissolveFolder(folder.name)}
+                        className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-xs text-seal hover:bg-seal-soft sm:px-3.5 sm:py-2"
+                      >
+                        <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                        <span>{count > 0 ? '解散文件夹' : '删除文件夹'}</span>
+                      </button>
+                    </>
+                  );
+                }
+
+                const b = cardMenu.book;
+                const bPct = Math.round((b.progress?.fraction ?? 0) * 100);
+                return (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setCardMenu(null);
+                        onOpenBook(b);
+                      }}
+                      className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-xs font-medium text-brand hover:bg-paper-soft sm:px-3.5 sm:py-2"
+                    >
+                      <BookOpen className="h-4 w-4 text-seal sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                      <span>{bPct > 0 ? '继续阅读' : '开始阅读'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => void handleTogglePin(b)}
+                      className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-xs text-ink-700 hover:bg-paper-soft hover:text-brand sm:px-3.5 sm:py-2"
+                    >
+                      <Pin className="h-4 w-4 text-ink-400 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                      <span>{b.pinned ? '取消置顶' : '置顶书籍'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setCardMenu(null);
+                        setNewMoveFolderDraft('');
+                        setMoveTargetBooks([b]);
+                      }}
+                      className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-xs text-ink-700 hover:bg-paper-soft hover:text-brand sm:px-3.5 sm:py-2"
+                    >
+                      <FolderInput className="h-4 w-4 text-ink-400 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                      <span>移至文件夹</span>
+                    </button>
+                    {b.sourceUrl && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={busyBookId === b.id}
+                        onClick={() => void handleCheckSingleBookUpdate(b)}
+                        className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-xs text-ink-700 hover:bg-paper-soft hover:text-brand disabled:opacity-50 sm:px-3.5 sm:py-2"
+                      >
+                        <RefreshCw
+                          className={`h-4 w-4 text-seal sm:h-3.5 sm:w-3.5 ${busyBookId === b.id ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>检查更新（追更）</span>
+                      </button>
+                    )}
+                    {b.sourceUrl && (b.failedChapterCount ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={busyBookId === b.id}
+                        onClick={() => void handleRetrySingleBookFailed(b)}
+                        className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-xs text-seal hover:bg-seal-soft disabled:opacity-50 sm:px-3.5 sm:py-2"
+                      >
+                        <Wrench className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                        <span>补抓 {b.failedChapterCount} 失败章</span>
+                      </button>
+                    )}
+                    <div className="my-1 h-px bg-paper-line/80" />
+                    {getExportOptions(b).map((opt) => (
+                      <button
+                        key={opt.fmt}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => void handleExport(b, opt.fmt)}
+                        className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-xs text-ink-700 hover:bg-paper-soft hover:text-brand sm:px-3.5 sm:py-2"
+                      >
+                        <Download className="h-4 w-4 text-ink-400 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                        <span>{opt.label}</span>
+                      </button>
+                    ))}
+                    <div className="my-1 h-px bg-paper-line/80" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => handleDelete(b)}
+                      className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-xs text-seal hover:bg-seal-soft sm:px-3.5 sm:py-2"
+                    >
+                      <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                      <span>移除书籍</span>
+                    </button>
+                  </>
+                );
+              };
+
+              if (isDesktop) {
+                return (
+                  <div
+                    role="menu"
+                    aria-label={cardMenu.kind === 'folder' ? '文件夹操作菜单' : '书籍操作菜单'}
+                    style={{ left: `${clampedLeft}px`, top: `${clampedTop}px`, width: `${menuW}px` }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="animate-fade-in fixed z-[60] overflow-hidden rounded-2xl border border-paper-line bg-[#fffefa] py-1.5 shadow-float"
+                  >
+                    {renderMenuItems()}
+                  </div>
+                );
+              }
+
+              return (
+                <div
+                  className="fixed inset-0 z-[60] flex items-end justify-center bg-black/35 backdrop-blur-[1px]"
+                  onClick={() => setCardMenu(null)}
+                >
+                  <div
+                    role="menu"
+                    aria-label={cardMenu.kind === 'folder' ? '文件夹操作菜单' : '书籍操作菜单'}
+                    onClick={(e) => e.stopPropagation()}
+                    className="animate-slide-up safe-bottom max-h-[78dvh] w-full overflow-y-auto rounded-t-3xl border-t border-paper-line bg-[#fffefa] pb-3 pt-2 shadow-float"
+                  >
+                    <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-paper-deep/70" />
+                    <div className="flex items-center justify-between border-b border-paper-line/80 px-4 pb-2.5">
+                      <div className="min-w-0 pr-3">
+                        <div className="truncate font-serif text-sm font-bold text-brand">
+                          {cardMenu.kind === 'folder'
+                            ? `文件夹 · ${cardMenu.summary.folder.name}`
+                            : cardMenu.book.title}
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] text-ink-400">
+                          {cardMenu.kind === 'folder'
+                            ? `${cardMenu.summary.count} 本藏书`
+                            : `${cardMenu.book.author || '佚名'} · ${formatBookStats(cardMenu.book)}`}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="关闭操作菜单"
+                        onClick={() => setCardMenu(null)}
+                        className="rounded-lg p-1.5 text-ink-400 hover:bg-paper-soft hover:text-brand"
+                      >
+                        <X className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                    <div className="py-1">{renderMenuItems()}</div>
+                  </div>
+                </div>
+              );
+            })(),
+            document.body
+          )}
+
         {/* 数据整库备份与 WebDAV 云同步弹窗 */}
         {backupModalOpen && (
           <BackupModal
@@ -2127,6 +2297,17 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
             }}
             onClose={() => setBackupModalOpen(false)}
             onNotify={onNotify}
+          />
+        )}
+
+        {/* 统一应用内确认弹窗 */}
+        {confirmDialog && (
+          <ConfirmDialog
+            title={confirmDialog.title}
+            message={confirmDialog.message}
+            confirmLabel={confirmDialog.confirmLabel}
+            onConfirm={confirmDialog.onConfirm}
+            onCancel={() => setConfirmDialog(null)}
           />
         )}
       </div>

@@ -34,6 +34,7 @@ import { parseImportedRules } from '../lib/legado';
 import { fetchHtml } from '../lib/fetcher';
 import { loadReplaceRules, subscribeReplaceRulesChange } from '../lib/purify';
 import { PurifyRulesPanel, type PurifyRulesPanelHandle } from './PurifyRulesPanel';
+import { ConfirmDialog } from './ConfirmDialog';
 import type { EncodingOption, SiteRule, SourceKind } from '../types';
 
 export interface RulesViewHandle {
@@ -119,6 +120,7 @@ export const RulesView = forwardRef<RulesViewHandle, RulesViewProps>(function Ru
   const [importUrl, setImportUrl] = useState('');
   const [importing, setImporting] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => subscribeRulesChange(() => setRulesVersion((v) => v + 1)), []);
@@ -138,6 +140,10 @@ export const RulesView = forwardRef<RulesViewHandle, RulesViewProps>(function Ru
 
   useImperativeHandle(ref, () => ({
     handleBack() {
+      if (confirmResetOpen) {
+        setConfirmResetOpen(false);
+        return true;
+      }
       if (moreMenuOpen) {
         setMoreMenuOpen(false);
         return true;
@@ -308,8 +314,12 @@ export const RulesView = forwardRef<RulesViewHandle, RulesViewProps>(function Ru
     onNotify(coreIds.has(rule.id) ? `已恢复默认规则「${rule.name}」` : `已删除自定义规则「${rule.name}」`, 'info');
   };
 
-  const handleResetAll = async () => {
-    if (!window.confirm('确定清空所有自定义/导入的书源并恢复内置书源库？')) return;
+  const handleResetAll = () => {
+    setConfirmResetOpen(true);
+  };
+
+  const executeResetAll = async () => {
+    setConfirmResetOpen(false);
     await resetAllCustomRules();
     onNotify('已清空自定义书源并恢复内置规则库', 'success');
   };
@@ -689,26 +699,31 @@ export const RulesView = forwardRef<RulesViewHandle, RulesViewProps>(function Ru
               if (e.target === e.currentTarget) setEditorOpen(false);
             }}
           >
-            <div className="animate-slide-up flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-paper-line bg-paper-card shadow-float sm:rounded-2xl">
-            <div className="flex items-center justify-between border-b border-paper-line bg-paper-soft/55 px-5 py-3.5">
-              <div className="flex items-center gap-2.5">
-                <h2 className="font-serif text-base font-bold text-brand">
-                  {isCreatingNew ? '新增书源规则' : `编辑规则：${editingRule.name}`}
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={isCreatingNew ? '新增书源规则' : `编辑规则：${editingRule.name}`}
+              className="animate-slide-up flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-paper-line bg-paper-card shadow-float sm:rounded-2xl"
+            >
+            <div className="flex items-center justify-between gap-2 border-b border-paper-line bg-paper-soft/55 px-4 py-3.5 sm:px-5">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <h2 className="min-w-0 flex-1 truncate font-serif text-sm font-bold text-brand sm:text-base">
+                  {isCreatingNew ? '新增书源规则' : editingRule.name}
                 </h2>
-                <div className="flex overflow-hidden rounded-lg border border-paper-deep bg-paper-card text-[11px]">
+                <div className="flex shrink-0 overflow-hidden rounded-lg border border-paper-deep bg-paper-card text-[11px]">
                   <button
                     type="button"
                     onClick={() => handleSwitchMode('form')}
-                    className={`px-2.5 py-1 font-medium transition ${
+                    className={`whitespace-nowrap px-2.5 py-1 font-medium transition ${
                       editorMode === 'form' ? 'bg-brand text-paper' : 'text-ink-600'
                     }`}
                   >
-                    表单模式
+                    表单
                   </button>
                   <button
                     type="button"
                     onClick={() => handleSwitchMode('json')}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 font-medium transition ${
+                    className={`inline-flex items-center gap-1 whitespace-nowrap px-2.5 py-1 font-medium transition ${
                       editorMode === 'json' ? 'bg-brand text-paper' : 'text-ink-600'
                     }`}
                   >
@@ -719,8 +734,9 @@ export const RulesView = forwardRef<RulesViewHandle, RulesViewProps>(function Ru
               </div>
               <button
                 type="button"
+                aria-label="关闭弹窗"
                 onClick={() => setEditorOpen(false)}
-                className="rounded-lg p-1.5 text-ink-500 transition hover:bg-black/5"
+                className="shrink-0 rounded-lg p-1.5 text-ink-500 transition hover:bg-black/5"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -884,7 +900,12 @@ export const RulesView = forwardRef<RulesViewHandle, RulesViewProps>(function Ru
               if (e.target === e.currentTarget) setImportOpen(false);
             }}
           >
-            <div className="animate-slide-up flex max-h-[88dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl border border-paper-line bg-paper-card shadow-float sm:rounded-2xl">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="导入书源"
+              className="animate-slide-up flex max-h-[88dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl border border-paper-line bg-paper-card shadow-float sm:rounded-2xl"
+            >
             <div className="flex items-center justify-between border-b border-paper-line bg-paper-soft/55 px-5 py-3.5">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-seal" />
@@ -892,6 +913,7 @@ export const RulesView = forwardRef<RulesViewHandle, RulesViewProps>(function Ru
               </div>
               <button
                 type="button"
+                aria-label="关闭弹窗"
                 onClick={() => setImportOpen(false)}
                 className="rounded-lg p-1.5 text-ink-500 transition hover:bg-black/5"
               >
@@ -904,15 +926,15 @@ export const RulesView = forwardRef<RulesViewHandle, RulesViewProps>(function Ru
                 {(
                   [
                     { id: 'paste', label: '粘贴 JSON' },
-                    { id: 'file', label: '本地文件 (.json/.txt/.zip)' },
-                    { id: 'url', label: '网络直链导入' },
+                    { id: 'file', label: '本地文件' },
+                    { id: 'url', label: '网络直链' },
                   ] as const
                 ).map((t) => (
                   <button
                     key={t.id}
                     type="button"
                     onClick={() => setImportTab(t.id)}
-                    className={`border-b-2 px-3 pb-2.5 font-medium transition ${
+                    className={`whitespace-nowrap border-b-2 px-3 pb-2.5 font-medium transition ${
                       importTab === t.id
                         ? 'border-seal text-brand'
                         : 'border-transparent text-ink-500 hover:text-brand'
@@ -1025,6 +1047,15 @@ export const RulesView = forwardRef<RulesViewHandle, RulesViewProps>(function Ru
           document.body
         )}
         </>
+      )}
+      {confirmResetOpen && (
+        <ConfirmDialog
+          title="恢复默认书源"
+          message="确定清空所有自定义/导入的书源并恢复内置精选书源库吗？"
+          confirmLabel="确认恢复"
+          onCancel={() => setConfirmResetOpen(false)}
+          onConfirm={() => void executeResetAll()}
+        />
       )}
     </div>
   );

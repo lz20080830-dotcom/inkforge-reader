@@ -317,7 +317,7 @@ export default function App() {
                 className={`h-1.5 w-1.5 rounded-full ${isTauri ? 'bg-jade' : 'bg-amber-500'}`}
                 title={isTauri ? 'Tauri 原生模式' : 'Web 本地代理模式'}
               />
-              <span>v1.2.1</span>
+              <span>v1.2.2</span>
             </span>
             <span className="text-[10px] text-ink-400/80">
               {isTauri ? '桌面引擎' : '代理模式'}
@@ -338,7 +338,7 @@ export default function App() {
             墨铸阅读
           </span>
         </div>
-        <span className="font-mono text-[10px] text-ink-400">v1.2.1</span>
+        <span className="font-mono text-[10px] text-ink-400">v1.2.2</span>
       </header>
 
       {/* 主工作区 */}

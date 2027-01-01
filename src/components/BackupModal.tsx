@@ -27,6 +27,7 @@ import {
   type WebDavFileItem,
 } from '../lib/backup';
 import { saveExportedFile } from '../lib/clientExporter';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface BackupModalProps {
   bookCount: number;
@@ -56,6 +57,10 @@ export function BackupModal({ bookCount, onRestored, onClose, onNotify }: Backup
   const [davStatus, setDavStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [davFiles, setDavFiles] = useState<WebDavFileItem[]>([]);
   const [loadingDavList, setLoadingDavList] = useState(false);
+  const [pendingOverwriteRestore, setPendingOverwriteRestore] = useState<{
+    blob: Blob;
+    sourceLabel: string;
+  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -81,13 +86,7 @@ export function BackupModal({ bookCount, onRestored, onClose, onNotify }: Backup
     }
   };
 
-  const handleRestoreBlob = async (blob: Blob, sourceLabel: string) => {
-    if (
-      restoreMode === 'overwrite' &&
-      !window.confirm('「覆盖恢复」会先清空当前书架与自建书源再还原备份，确定继续吗？')
-    ) {
-      return;
-    }
+  const executeRestoreBlob = async (blob: Blob, sourceLabel: string) => {
     setBusyMsg(`正在从 ${sourceLabel} 恢复...`);
     try {
       const summary = await restoreBackupArchive(blob, restoreMode, (m) => setBusyMsg(m));
@@ -102,6 +101,14 @@ export function BackupModal({ bookCount, onRestored, onClose, onNotify }: Backup
     } finally {
       setBusyMsg(null);
     }
+  };
+
+  const handleRestoreBlob = async (blob: Blob, sourceLabel: string) => {
+    if (restoreMode === 'overwrite') {
+      setPendingOverwriteRestore({ blob, sourceLabel });
+      return;
+    }
+    await executeRestoreBlob(blob, sourceLabel);
   };
 
   const handlePickLocalBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -178,6 +185,9 @@ export function BackupModal({ bookCount, onRestored, onClose, onNotify }: Backup
       onClick={() => !busyMsg && onClose()}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="数据备份与云同步"
         className="animate-slide-up safe-bottom flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-paper-line bg-[#fffefa] text-ink-900 shadow-float sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -189,6 +199,7 @@ export function BackupModal({ bookCount, onRestored, onClose, onNotify }: Backup
           </div>
           <button
             type="button"
+            aria-label="关闭弹窗"
             disabled={Boolean(busyMsg)}
             onClick={onClose}
             className="rounded-lg p-1 text-ink-500 transition hover:bg-paper-soft disabled:opacity-40"
@@ -456,6 +467,19 @@ export function BackupModal({ bookCount, onRestored, onClose, onNotify }: Backup
           )}
         </div>
       </div>
+      {pendingOverwriteRestore && (
+        <ConfirmDialog
+          title="确认覆盖恢复"
+          message="「覆盖恢复」会先清空当前书架与自建书源再还原备份，确定继续吗？"
+          confirmLabel="确认覆盖"
+          onCancel={() => setPendingOverwriteRestore(null)}
+          onConfirm={() => {
+            const target = pendingOverwriteRestore;
+            setPendingOverwriteRestore(null);
+            void executeRestoreBlob(target.blob, target.sourceLabel);
+          }}
+        />
+      )}
     </div>,
     document.body
   );

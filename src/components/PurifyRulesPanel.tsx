@@ -39,6 +39,7 @@ import {
 } from '../lib/purify';
 import { saveExportedFile } from '../lib/clientExporter';
 import { fetchHtml } from '../lib/fetcher';
+import { ConfirmDialog } from './ConfirmDialog';
 import type { ReplaceRule } from '../types';
 
 const PRESET_PURIFY_URLS = [
@@ -89,6 +90,7 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
     const [testOpen, setTestOpen] = useState(false);
     const [quickOpen, setQuickOpen] = useState(false);
     const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+    const [confirmResetOpen, setConfirmResetOpen] = useState(false);
     const [testTitle, setTestTitle] = useState(PURIFY_SAMPLE_TITLE);
     const [testText, setTestText] = useState(PURIFY_SAMPLE_TEXT);
     const [testScope, setTestScope] = useState('');
@@ -110,6 +112,7 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
     const [importText, setImportText] = useState('');
     const [importUrl, setImportUrl] = useState('');
     const [importing, setImporting] = useState(false);
+    const [confirmDeleteRule, setConfirmDeleteRule] = useState<ReplaceRule | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
 
     useEffect(() => subscribeReplaceRulesChange(() => setVersion((v) => v + 1)), []);
@@ -117,7 +120,10 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
     useEffect(() => {
       const close = () => setMoreMenuOpen(false);
       const onKey = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') close();
+        if (e.key !== 'Escape') return;
+        setMoreMenuOpen(false);
+        setEditorOpen(false);
+        setImportOpen(false);
       };
       window.addEventListener('click', close);
       window.addEventListener('keydown', onKey);
@@ -129,6 +135,14 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
 
     useImperativeHandle(ref, () => ({
       handleBack() {
+        if (confirmDeleteRule) {
+          setConfirmDeleteRule(null);
+          return true;
+        }
+        if (confirmResetOpen) {
+          setConfirmResetOpen(false);
+          return true;
+        }
         if (moreMenuOpen) {
           setMoreMenuOpen(false);
           return true;
@@ -280,7 +294,11 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
     };
 
     const handleReset = () => {
-      if (!window.confirm('确定恢复为默认内置精选净化规则库吗？（自定义规则将被清空）')) return;
+      setConfirmResetOpen(true);
+    };
+
+    const executeReset = () => {
+      setConfirmResetOpen(false);
       resetReplaceRules();
       setActiveGroup('全部');
       onNotify('已恢复默认净化规则库', 'success');
@@ -853,14 +871,12 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          deleteReplaceRule(rule.id);
-                          onNotify(`已删除净化规则「${rule.name}」`, 'info');
-                        }}
+                        onClick={() => setConfirmDeleteRule(rule)}
                         title="删除规则"
+                        aria-label={`删除净化规则「${rule.name}」`}
                         className="rounded-lg p-1.5 text-ink-400 transition hover:bg-seal-soft hover:text-seal"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                     </div>
                   </div>
@@ -894,17 +910,23 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
                 if (e.target === e.currentTarget) setEditorOpen(false);
               }}
             >
-              <div className="animate-slide-up safe-bottom max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-paper-line bg-[#fffefa] p-5 shadow-float scrollbar-thin sm:rounded-2xl">
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={isCreating ? '新增净化规则' : '编辑净化规则'}
+                className="animate-slide-up safe-bottom max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-paper-line bg-[#fffefa] p-5 shadow-float scrollbar-thin sm:rounded-2xl"
+              >
               <div className="mb-4 flex items-center justify-between">
                 <h3 className="font-serif text-lg font-bold text-brand">
                   {isCreating ? '新增净化规则' : '编辑净化规则'}
                 </h3>
                 <button
                   type="button"
+                  aria-label="关闭弹窗"
                   onClick={() => setEditorOpen(false)}
                   className="rounded-lg p-1 text-ink-400 hover:bg-paper-soft hover:text-brand"
                 >
-                  <X className="h-5 w-5" />
+                  <X className="h-5 w-5" aria-hidden="true" />
                 </button>
               </div>
 
@@ -1085,15 +1107,21 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
                 if (e.target === e.currentTarget) setImportOpen(false);
               }}
             >
-              <div className="animate-slide-up safe-bottom max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-paper-line bg-[#fffefa] p-5 shadow-float scrollbar-thin sm:rounded-2xl">
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="导入净化规则"
+                className="animate-slide-up safe-bottom max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-paper-line bg-[#fffefa] p-5 shadow-float scrollbar-thin sm:rounded-2xl"
+              >
               <div className="mb-4 flex items-center justify-between">
                 <h3 className="font-serif text-lg font-bold text-brand">导入净化规则</h3>
                 <button
                   type="button"
+                  aria-label="关闭弹窗"
                   onClick={() => setImportOpen(false)}
                   className="rounded-lg p-1 text-ink-400 hover:bg-paper-soft hover:text-brand"
                 >
-                  <X className="h-5 w-5" />
+                  <X className="h-5 w-5" aria-hidden="true" />
                 </button>
               </div>
 
@@ -1224,6 +1252,29 @@ export const PurifyRulesPanel = forwardRef<PurifyRulesPanelHandle, PurifyRulesPa
           </div>,
             document.body
           )}
+      {confirmResetOpen && (
+        <ConfirmDialog
+          title="恢复默认净化规则"
+          message="确定恢复为默认内置精选净化规则库吗？所有自定义替换规则将被清空。"
+          confirmLabel="确认恢复"
+          onCancel={() => setConfirmResetOpen(false)}
+          onConfirm={executeReset}
+        />
+      )}
+      {confirmDeleteRule && (
+        <ConfirmDialog
+          title="删除净化规则"
+          message={`确定删除净化规则「${confirmDeleteRule.name}」吗？删除后将不再对正文应用该替换。`}
+          confirmLabel="确认删除"
+          onCancel={() => setConfirmDeleteRule(null)}
+          onConfirm={() => {
+            const target = confirmDeleteRule;
+            setConfirmDeleteRule(null);
+            deleteReplaceRule(target.id);
+            onNotify(`已删除净化规则「${target.name}」`, 'info');
+          }}
+        />
+      )}
       </div>
     );
   }

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BookOpen,
@@ -179,6 +179,16 @@ export function LocalImportModal({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !importing) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [importing, onClose]);
 
   const existingKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -425,6 +435,9 @@ export function LocalImportModal({
       onClick={() => !importing && onClose()}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="导入本地书籍"
         className="animate-slide-up safe-bottom flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-paper-line bg-[#fffefa] text-ink-900 shadow-float sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
         onDragOver={(e) => {
@@ -472,6 +485,7 @@ export function LocalImportModal({
           </div>
           <button
             type="button"
+            aria-label="关闭弹窗"
             disabled={importing}
             onClick={onClose}
             className="rounded-xl p-1.5 text-ink-400 transition hover:bg-paper-soft hover:text-brand disabled:opacity-40"

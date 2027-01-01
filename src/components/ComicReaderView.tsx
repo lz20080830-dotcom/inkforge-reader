@@ -599,7 +599,9 @@ export const ComicReaderView = forwardRef<ReaderViewHandle, ComicReaderViewProps
             onTouchStart={handleTouchStart}
             onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
-            className="flex-1 overflow-auto pt-14 pb-24 scrollbar-thin"
+            className={`flex-1 pt-14 pb-24 scrollbar-thin ${
+              zoomPct > 100 ? 'overflow-auto' : 'overflow-y-auto overflow-x-hidden'
+            }`}
           >
             <div className="mx-auto flex flex-col items-center" style={{ width: `${Math.min(250, Math.max(75, zoomPct))}%`, maxWidth: zoomPct <= 100 ? '920px' : 'none' }}>
               {chapterIndex > 0 && (
@@ -833,7 +835,12 @@ export const ComicReaderView = forwardRef<ReaderViewHandle, ComicReaderViewProps
                     </button>
                   )}
                 </div>
-                <button type="button" onClick={() => setDrawer(null)} className="rounded-lg p-1 hover:bg-white/10">
+                <button
+                  type="button"
+                  aria-label="关闭抽屉"
+                  onClick={() => setDrawer(null)}
+                  className="rounded-lg p-1 hover:bg-white/10"
+                >
                   <X className="h-4 w-4" />
                 </button>
               </div>
