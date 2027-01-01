@@ -47,41 +47,6 @@ async fn read_body_limited(
     }
     Ok(buf)
 }
-const MAX_HTML_BYTES: usize = 12 * 1024 * 1024;
-const MAX_BINARY_BYTES: usize = 15 * 1024 * 1024;
-const MAX_WEBDAV_BYTES: usize = 64 * 1024 * 1024;
-
-fn validate_http_url(raw: &str) -> Result<reqwest::Url, String> {
-    let parsed = reqwest::Url::parse(raw.trim()).map_err(|_| format!("无效网址: {raw}"))?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(format!("不支持的协议: {}", parsed.scheme()));
-    }
-    Ok(parsed)
-}
-
-async fn read_body_limited(
-    mut resp: reqwest::Response,
-    max_bytes: usize,
-    err_prefix: &str,
-) -> Result<Vec<u8>, String> {
-    if let Some(cl) = resp.content_length() {
-        if cl as usize > max_bytes {
-            return Err(format!("资源体积超过 {}MB 限制", max_bytes / (1024 * 1024)));
-        }
-    }
-    let cap = resp
-        .content_length()
-        .map(|n| (n as usize).min(max_bytes).min(2 * 1024 * 1024))
-        .unwrap_or(0);
-    let mut buf = Vec::with_capacity(cap);
-    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("{err_prefix}: {e}"))? {
-        if buf.len().saturating_add(chunk.len()) > max_bytes {
-            return Err(format!("资源体积超过 {}MB 限制", max_bytes / (1024 * 1024)));
-        }
-        buf.extend_from_slice(&chunk);
-    }
-    Ok(buf)
-}
 
 static POOLED_COOKIE_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static POOLED_PLAIN_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -686,7 +651,6 @@ async fn native_webdav_request(
     response_as_base64: Option<bool>,
     timeout_secs: Option<u64>,
 ) -> Result<WebDavResult, String> {
-    validate_http_url(&url)?;
     validate_http_url(&url)?;
     let effective_timeout = timeout_secs.unwrap_or(60).clamp(5, 180);
     let client = get_shared_client(false)?;

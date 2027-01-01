@@ -472,22 +472,6 @@ private class AndroidBookImporter(
       false
     }
   }
-  private val grantedUris = ConcurrentHashMap.newKeySet<String>()
-
-  private fun isUriAuthorized(uri: Uri): Boolean {
-    if (!uri.scheme.equals("content", ignoreCase = true)) return false
-    val raw = uri.toString()
-    if (grantedUris.contains(raw)) return true
-    return try {
-      activity.contentResolver.persistedUriPermissions.any { perm ->
-        if (!perm.isReadPermission) return@any false
-        val pStr = perm.uri.toString()
-        raw == pStr || raw.startsWith("$pStr/") || raw.startsWith("$pStr%")
-      }
-    } catch (_: Throwable) {
-      false
-    }
-  }
 
   @JavascriptInterface
   fun isAvailable(): Boolean = true
@@ -561,7 +545,6 @@ private class AndroidBookImporter(
                 )
               } catch (_: Throwable) {
               }
-              grantedUris.add(uri.toString())
               grantedUris.add(uri.toString())
               val (name, size) = queryFileMeta(uri)
               arr.put(
