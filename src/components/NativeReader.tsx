@@ -25,6 +25,7 @@ export interface NativeReaderHandle {
   nextPage: () => void;
   prevChapter: () => void;
   nextChapter: () => void;
+  scrollBy: (deltaY: number) => void;
   search: (query: string) => SearchResultItem[];
 }
 
@@ -460,6 +461,11 @@ export const NativeReader = forwardRef<NativeReaderHandle, NativeReaderProps>(fu
         pendingRestoreRatioRef.current = 0;
         if (isPaginated) setPageIndex(0);
         onChapterChange(target, 0, calcFraction(target, 0));
+      }
+    },
+    scrollBy(deltaY: number) {
+      if (!isPaginated && scrollerRef.current) {
+        scrollerRef.current.scrollTop += deltaY;
       }
     },
     search(query: string) {

@@ -1289,6 +1289,15 @@ export function loadReplaceRules(): ReplaceRule[] {
   return loadState().rules.slice();
 }
 
+export function reloadReplaceRules(): void {
+  cachedRules = null;
+  cachedDeletedBuiltins = new Set();
+  regexCache.clear();
+  swapCache.clear();
+  loadState();
+  emitRulesChange();
+}
+
 export function saveReplaceRules(rules: ReplaceRule[]): void {
   const { deletedBuiltinIds } = loadState();
   persistState(rules, deletedBuiltinIds);

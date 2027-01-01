@@ -134,11 +134,16 @@ class InkForgeForegroundService : Service() {
     }
 
     if (activeTasks.isEmpty()) {
+      // Android 8+ 通过 startForegroundService 拉起后必须在 stopSelf 前调用一次 startForeground，防止 ForegroundServiceDidNotStartInTimeException
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && intent?.action == ACTION_SYNC) {
+        startForegroundTyped(buildNotification())
+      }
       stopForegroundCompat()
       stopSelf()
       return START_NOT_STICKY
     }
 
+    acquireWakeLock()
     updateMediaSessionMetadata()
     val notification = buildNotification()
     startForegroundTyped(notification)
@@ -357,9 +362,8 @@ class InkForgeForegroundService : Service() {
           setReferenceCounted(false)
         }
       }
-      if (wakeLock?.isHeld == false) {
-        wakeLock?.acquire(45L * 60L * 1000L)
-      }
+      // setReferenceCounted(false) 下重复 acquire 可安全续期 45 分钟，避免长任务超时失锁
+      wakeLock?.acquire(45L * 60L * 1000L)
     } catch (_: Throwable) {
     }
   }

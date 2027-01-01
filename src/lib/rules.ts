@@ -144,6 +144,11 @@ export async function initRulesStore(): Promise<void> {
   return initPromise;
 }
 
+export async function reloadRulesStore(): Promise<void> {
+  initPromise = null;
+  await initRulesStore();
+}
+
 export function loadCustomRules(): SiteRule[] {
   return Array.from(customRulesMap.values());
 }

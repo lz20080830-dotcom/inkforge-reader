@@ -32,6 +32,7 @@ import androidx.core.view.WindowInsetsCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -455,6 +456,38 @@ private class AndroidBookImporter(
   private val maxScanFiles = 400
   private val maxScanDepth = 4
   private val readSessions = ConcurrentHashMap<String, ReadSession>()
+  private val grantedUris = ConcurrentHashMap.newKeySet<String>()
+
+  private fun isUriAuthorized(uri: Uri): Boolean {
+    if (!uri.scheme.equals("content", ignoreCase = true)) return false
+    val raw = uri.toString()
+    if (grantedUris.contains(raw)) return true
+    return try {
+      activity.contentResolver.persistedUriPermissions.any { perm ->
+        if (!perm.isReadPermission) return@any false
+        val pStr = perm.uri.toString()
+        raw == pStr || raw.startsWith("$pStr/") || raw.startsWith("$pStr%")
+      }
+    } catch (_: Throwable) {
+      false
+    }
+  }
+  private val grantedUris = ConcurrentHashMap.newKeySet<String>()
+
+  private fun isUriAuthorized(uri: Uri): Boolean {
+    if (!uri.scheme.equals("content", ignoreCase = true)) return false
+    val raw = uri.toString()
+    if (grantedUris.contains(raw)) return true
+    return try {
+      activity.contentResolver.persistedUriPermissions.any { perm ->
+        if (!perm.isReadPermission) return@any false
+        val pStr = perm.uri.toString()
+        raw == pStr || raw.startsWith("$pStr/") || raw.startsWith("$pStr%")
+      }
+    } catch (_: Throwable) {
+      false
+    }
+  }
 
   @JavascriptInterface
   fun isAvailable(): Boolean = true
@@ -528,6 +561,8 @@ private class AndroidBookImporter(
                 )
               } catch (_: Throwable) {
               }
+              grantedUris.add(uri.toString())
+              grantedUris.add(uri.toString())
               val (name, size) = queryFileMeta(uri)
               arr.put(
                 JSONObject()
@@ -577,6 +612,7 @@ private class AndroidBookImporter(
             scanTreeRecursive(treeUri, docId, relPath, depth + 1, out)
           } else if (supportedExt.containsMatchIn(name)) {
             val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+            grantedUris.add(docUri.toString())
             out.put(
               JSONObject()
                 .put("name", name)
@@ -642,6 +678,9 @@ private class AndroidBookImporter(
   fun openReadSession(uriString: String): String {
     return try {
       val uri = Uri.parse(uriString)
+      if (!isUriAuthorized(uri)) {
+        return JSONObject().put("ok", false).put("error", "未授权的文件 URI，请通过系统选择器重新导入").toString()
+      }
       val (name, size) = queryFileMeta(uri)
       if (size > maxStreamBytes) {
         return JSONObject().put("ok", false).put("error", "文件超过 150MB 限制（$name）").toString()
@@ -711,16 +750,28 @@ private class AndroidBookImporter(
   fun readUriBase64(uriString: String): String {
     return try {
       val uri = Uri.parse(uriString)
+      if (!isUriAuthorized(uri)) {
+        return JSONObject().put("ok", false).put("error", "未授权的文件 URI，请通过系统选择器重新导入").toString()
+      }
       val (name, size) = queryFileMeta(uri)
       if (size > maxLegacyBytes) {
         return JSONObject().put("ok", false).put("error", "文件超过 60MB 限制（${name}）").toString()
       }
       val bytes = activity.contentResolver.openInputStream(uri)?.use { input ->
-        input.readBytes()
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+          val n = input.read(buf)
+          if (n < 0) break
+          total += n
+          if (total > maxLegacyBytes) {
+            return JSONObject().put("ok", false).put("error", "文件超过 60MB 限制（${name}）").toString()
+          }
+          out.write(buf, 0, n)
+        }
+        out.toByteArray()
       } ?: return JSONObject().put("ok", false).put("error", "无法读取文件：$name").toString()
-      if (bytes.size.toLong() > maxLegacyBytes) {
-        return JSONObject().put("ok", false).put("error", "文件超过 60MB 限制（${name}）").toString()
-      }
       val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
       JSONObject()
         .put("ok", true)

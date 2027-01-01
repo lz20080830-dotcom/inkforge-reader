@@ -44,6 +44,8 @@ export interface ScrapeOptions {
   fetchCover?: boolean;
   applyPurify?: boolean;
   existingBookId?: string;
+  /** 追更增量抓取时传入已有章节数，防止漫画图片 IndexedDB key 与旧章节碰撞覆盖 */
+  chapterIndexOffset?: number;
   resumeChapters?: Map<number, ChapterContent>;
   onCheckpoint?: (completed: Array<{ offset: number; chapter: ChapterContent }>) => void;
   onLog?: (entry: ScrapeLogEntry) => void;
@@ -213,7 +215,8 @@ async function fetchSingleChapterWithPagination(
   encoding: EncodingOption,
   referer: string,
   knownChapterUrls: Set<string>,
-  maxSubPages = 30
+  maxSubPages = 30,
+  signal?: AbortSignal
 ): Promise<ChapterContent> {
   const visited = new Set<string>();
   let currentUrl: string | undefined = ref.url;
@@ -222,8 +225,9 @@ async function fetchSingleChapterWithPagination(
   let pagesFetched = 0;
 
   while (currentUrl && !visited.has(currentUrl) && pagesFetched < maxSubPages) {
+    if (signal?.aborted) throw new Error('抓取任务已取消');
     visited.add(currentUrl);
-    const resp = await fetchHtml(currentUrl, { encoding, referer });
+    const resp = await fetchHtml(currentUrl, { encoding, referer, signal });
     if (resp.finalUrl !== currentUrl && visited.has(resp.finalUrl)) {
       break;
     }
@@ -298,7 +302,7 @@ async function fetchSingleComicChapter(
   while (currentUrl && !visited.has(currentUrl) && pagesFetched < maxSubPages) {
     if (signal?.aborted) throw new Error('抓取任务已取消');
     visited.add(currentUrl);
-    const resp = await fetchHtml(currentUrl, { encoding, referer });
+    const resp = await fetchHtml(currentUrl, { encoding, referer, signal });
     if (resp.finalUrl !== currentUrl && visited.has(resp.finalUrl)) break;
     visited.add(resp.finalUrl);
     const parsed = parseComicChapterPage(resp.html, resp.finalUrl, rule, expandedKnownUrls);
@@ -378,6 +382,7 @@ export async function scrapeBook(
     fetchCover = true,
     applyPurify = true,
     existingBookId,
+    chapterIndexOffset = 0,
     resumeChapters,
     onCheckpoint,
     onLog,
@@ -436,7 +441,7 @@ export async function scrapeBook(
     let resumedCount = 0;
     for (const [offset, cachedCh] of resumeChapters.entries()) {
       if (offset >= 0 && offset < targets.length && !isFailedChapter(cachedCh, isComic)) {
-        results[offset] = { ...cachedCh, index: offset };
+        results[offset] = { ...cachedCh, index: chapterIndexOffset + offset };
         done++;
         resumedCount++;
         if (isComic) totalImages += cachedCh.images?.length || 0;
@@ -551,9 +556,10 @@ export async function scrapeBook(
           const ref = targets[idx];
 
           try {
+            const logicalIndex = chapterIndexOffset + idx;
             if (isComic) {
               const comicRes = await fetchSingleComicChapter(
-                { ...ref, index: idx },
+                { ...ref, index: logicalIndex },
                 rule,
                 encoding === 'auto' ? (catalog.detectedEncoding as EncodingOption) || 'auto' : encoding,
                 catalog.url,
@@ -583,12 +589,13 @@ export async function scrapeBook(
               });
             } else {
               const rawChapter = await fetchSingleChapterWithPagination(
-                { ...ref, index: idx },
+                { ...ref, index: logicalIndex },
                 rule,
                 encoding === 'auto' ? (catalog.detectedEncoding as EncodingOption) || 'auto' : encoding,
                 catalog.url,
                 knownChapterUrls,
-                30
+                30,
+                signal
               );
               if (rawChapter.paragraphs.length === 0) {
                 throw new Error('未提取到正文内容');
@@ -612,6 +619,7 @@ export async function scrapeBook(
               });
             }
           } catch (err) {
+            if (signal?.aborted) return;
             failed++;
             done++;
             const msg = err instanceof Error ? err.message : String(err);
@@ -621,7 +629,7 @@ export async function scrapeBook(
               message: `抓取失败《${ref.title}》: ${msg}`,
             });
             results[idx] = {
-              index: idx,
+              index: chapterIndexOffset + idx,
               title: ref.title,
               sourceUrl: ref.url,
               paragraphs: isComic ? [] : [`[本章抓取失败: ${msg}]`, `原文链接: ${ref.url}`],
@@ -807,7 +815,8 @@ export async function retryFailedChapters(
           rule.encoding || 'auto',
           baseSourceUrl,
           knownUrls,
-          30
+          30,
+          options.signal
         );
         if (rawChapter.paragraphs.length > 0) {
           let nextCh = rawChapter;
@@ -946,6 +955,7 @@ export async function checkAndUpdateBook(
     fetchCover: false,
     applyPurify: options.applyPurify ?? true,
     existingBookId: book.id,
+    chapterIndexOffset: book.chapters.length,
     signal: options.signal,
     onProgress: (p) => {
       options.onProgress?.(`追更抓取：${p.currentTitle}`, p.done, p.total);

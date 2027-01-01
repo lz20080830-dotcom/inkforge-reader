@@ -12,6 +12,76 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 const DEFAULT_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+const MAX_HTML_BYTES: usize = 12 * 1024 * 1024;
+const MAX_BINARY_BYTES: usize = 15 * 1024 * 1024;
+const MAX_WEBDAV_BYTES: usize = 64 * 1024 * 1024;
+
+fn validate_http_url(raw: &str) -> Result<reqwest::Url, String> {
+    let parsed = reqwest::Url::parse(raw.trim()).map_err(|_| format!("无效网址: {raw}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!("不支持的协议: {}", parsed.scheme()));
+    }
+    Ok(parsed)
+}
+
+async fn read_body_limited(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+    err_prefix: &str,
+) -> Result<Vec<u8>, String> {
+    if let Some(cl) = resp.content_length() {
+        if cl as usize > max_bytes {
+            return Err(format!("资源体积超过 {}MB 限制", max_bytes / (1024 * 1024)));
+        }
+    }
+    let cap = resp
+        .content_length()
+        .map(|n| (n as usize).min(max_bytes).min(2 * 1024 * 1024))
+        .unwrap_or(0);
+    let mut buf = Vec::with_capacity(cap);
+    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("{err_prefix}: {e}"))? {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(format!("资源体积超过 {}MB 限制", max_bytes / (1024 * 1024)));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
+const MAX_HTML_BYTES: usize = 12 * 1024 * 1024;
+const MAX_BINARY_BYTES: usize = 15 * 1024 * 1024;
+const MAX_WEBDAV_BYTES: usize = 64 * 1024 * 1024;
+
+fn validate_http_url(raw: &str) -> Result<reqwest::Url, String> {
+    let parsed = reqwest::Url::parse(raw.trim()).map_err(|_| format!("无效网址: {raw}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!("不支持的协议: {}", parsed.scheme()));
+    }
+    Ok(parsed)
+}
+
+async fn read_body_limited(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+    err_prefix: &str,
+) -> Result<Vec<u8>, String> {
+    if let Some(cl) = resp.content_length() {
+        if cl as usize > max_bytes {
+            return Err(format!("资源体积超过 {}MB 限制", max_bytes / (1024 * 1024)));
+        }
+    }
+    let cap = resp
+        .content_length()
+        .map(|n| (n as usize).min(max_bytes).min(2 * 1024 * 1024))
+        .unwrap_or(0);
+    let mut buf = Vec::with_capacity(cap);
+    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("{err_prefix}: {e}"))? {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(format!("资源体积超过 {}MB 限制", max_bytes / (1024 * 1024)));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
 
 static POOLED_COOKIE_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static POOLED_PLAIN_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -103,7 +173,11 @@ fn detect_client_redirect_url(html: &str, base_url: &str) -> Option<String> {
     }
     let lower = html.to_ascii_lowercase();
     if let Some(pos) = lower.find("http-equiv") {
-        let slice = &html[pos..html.len().min(pos + 512)];
+        let mut end = html.len().min(pos + 512);
+        while end > pos && !html.is_char_boundary(end) {
+            end -= 1;
+        }
+        let slice = &html[pos..end];
         let slice_lower = slice.to_ascii_lowercase();
         if slice_lower.contains("refresh") {
             if let Some(u_pos) = slice_lower.find("url=") {
@@ -113,10 +187,10 @@ fn detect_client_redirect_url(html: &str, base_url: &str) -> Option<String> {
                     .chars()
                     .take_while(|c| !matches!(c, '"' | '\'' | '>' | ' ' | '\r' | '\n'))
                     .collect();
-                if !candidate.is_empty() && !candidate.starts_with("javascript:") {
+                if !candidate.is_empty() {
                     if let Ok(base) = reqwest::Url::parse(base_url) {
                         if let Ok(resolved) = base.join(&candidate) {
-                            if resolved.as_str() != base_url {
+                            if matches!(resolved.scheme(), "http" | "https") && resolved.as_str() != base_url {
                                 return Some(resolved.to_string());
                             }
                         }
@@ -141,10 +215,10 @@ fn detect_client_redirect_url(html: &str, base_url: &str) -> Option<String> {
                     let rest = &after[quote.len_utf8()..];
                     if let Some(end) = rest.find(quote) {
                         let candidate = rest[..end].trim();
-                        if !candidate.is_empty() && !candidate.starts_with("javascript:") {
+                        if !candidate.is_empty() {
                             if let Ok(base) = reqwest::Url::parse(base_url) {
                                 if let Ok(resolved) = base.join(candidate) {
-                                    if resolved.as_str() != base_url {
+                                    if matches!(resolved.scheme(), "http" | "https") && resolved.as_str() != base_url {
                                         return Some(resolved.to_string());
                                     }
                                 }
@@ -177,7 +251,7 @@ fn extract_charset_from_header(content_type: &str) -> Option<String> {
             if !clean.is_empty() {
                 return Some(clean.to_string());
             }
-        } else if trimmed.len() > 8 && trimmed[..8].eq_ignore_ascii_case("charset=") {
+        } else if trimmed.len() > 8 && trimmed.as_bytes()[..8].eq_ignore_ascii_case(b"charset=") {
             let clean = trimmed[8..].trim_matches(|c| c == '"' || c == '\'' || c == ' ');
             if !clean.is_empty() {
                 return Some(clean.to_string());
@@ -344,6 +418,7 @@ async fn native_fetch_html(
         .unwrap_or(false);
 
     for hop in 0..=2u8 {
+        validate_http_url(&current_url)?;
         let mut req = if is_post && hop == 0 {
             let expanded_body = body.as_deref().map(expand_gbk_placeholders).unwrap_or_default();
             let ct = content_type
@@ -382,7 +457,7 @@ async fn native_fetch_html(
             .unwrap_or("")
             .to_string();
 
-        let bytes = resp.bytes().await.map_err(|e| format!("读取响应内容失败: {e}"))?;
+        let bytes = read_body_limited(resp, MAX_HTML_BYTES, "读取响应内容失败").await?;
         let (html, detected_encoding) = decode_html_bytes(&bytes, &resp_ct, encoding_hint.as_deref());
 
         if status < 400 && hop < 2 {
@@ -428,6 +503,7 @@ async fn native_fetch_binary(
     url: String,
     referer: Option<String>,
 ) -> Result<FetchBinaryResult, String> {
+    validate_http_url(&url)?;
     let client = get_shared_client(true)?;
     let mut req = client.get(&url).timeout(Duration::from_secs(25));
     if let Some(ref_val) = referer.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -448,10 +524,7 @@ async fn native_fetch_binary(
         .trim()
         .to_ascii_lowercase();
 
-    let bytes = resp.bytes().await.map_err(|e| format!("读取二进制数据失败: {e}"))?;
-    if bytes.len() > 15 * 1024 * 1024 {
-        return Err("资源体积超过 15MB 限制".to_string());
-    }
+    let bytes = read_body_limited(resp, MAX_BINARY_BYTES, "读取二进制数据失败").await?;
     if !content_type.starts_with("image/") {
         if let Some(sniffed) = sniff_image_mime(&bytes) {
             content_type = sniffed.to_string();
@@ -613,6 +686,8 @@ async fn native_webdav_request(
     response_as_base64: Option<bool>,
     timeout_secs: Option<u64>,
 ) -> Result<WebDavResult, String> {
+    validate_http_url(&url)?;
+    validate_http_url(&url)?;
     let effective_timeout = timeout_secs.unwrap_or(60).clamp(5, 180);
     let client = get_shared_client(false)?;
     let http_method = reqwest::Method::from_bytes(method.trim().to_ascii_uppercase().as_bytes())
@@ -650,7 +725,7 @@ async fn native_webdav_request(
         .unwrap_or("")
         .to_string();
 
-    let bytes = resp.bytes().await.map_err(|e| format!("读取 WebDAV 响应失败: {e}"))?;
+    let bytes = read_body_limited(resp, MAX_WEBDAV_BYTES, "读取 WebDAV 响应失败").await?;
     if response_as_base64.unwrap_or(false) {
         let b64 = BASE64_STANDARD.encode(&bytes);
         return Ok(WebDavResult {

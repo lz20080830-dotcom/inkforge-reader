@@ -140,13 +140,17 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
   );
   const purifiedResult = useMemo(
     () => (purifyEnabled ? purifyBook(book) : { book, changed: false, removedChars: 0 }),
-    [book, purifyEnabled, purifyVersion]
+    // 仅在正文内容或净化规则变更时重算，避免翻页/保存进度触发全书正则重洗
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [book.id, book.kind, book.title, book.sourceUrl, book.chapters, purifyEnabled, purifyVersion]
   );
   const displayBook = purifiedResult.book;
   const displayBookRef = useRef(displayBook);
   displayBookRef.current = displayBook;
 
   const [tocItems, setTocItems] = useState<FoliateTocItem[]>([]);
+  const tocItemsRef = useRef(tocItems);
+  tocItemsRef.current = tocItems;
   const [tocFilter, setTocFilter] = useState('');
   const [tocReversed, setTocReversed] = useState(false);
   const [fraction, setFraction] = useState(
@@ -165,6 +169,10 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
   const [activeHighlight, setActiveHighlight] = useState<string | undefined>(undefined);
   const [bookmarks, setBookmarks] = useState(book.bookmarks || []);
   const [annotations, setAnnotations] = useState<Annotation[]>(book.annotations || []);
+  const bookmarksRef = useRef(bookmarks);
+  const annotationsRef = useRef(annotations);
+  bookmarksRef.current = bookmarks;
+  annotationsRef.current = annotations;
   const [noteDrawerTab, setNoteDrawerTab] = useState<'bookmarks' | 'annotations'>('bookmarks');
   const [annotationMode, setAnnotationMode] = useState(false);
   const [activeNoteEditor, setActiveNoteEditor] = useState<{
@@ -241,6 +249,8 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
       : `raw-${book.id}`
     : `raw-${book.id}`;
   const useFoliate = desiredEngine === 'foliate' && Boolean(activeEpubBlob);
+  const useFoliateRef = useRef(useFoliate);
+  useFoliateRef.current = useFoliate;
 
   // 若用户选择 Foliate 引擎，按需在内存生成净化版 EPUB（不覆盖原始 epubBlob）或原始 EPUB
   useEffect(() => {
@@ -277,7 +287,12 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
         .then((blob) => {
           if (cancelled || epubGenIdRef.current !== genId) return;
           setRawEpubBlob(blob);
-          onSaveBook({ ...latestBookRef.current, epubBlob: blob });
+          onSaveBook({
+            ...latestBookRef.current,
+            bookmarks: bookmarksRef.current,
+            annotations: annotationsRef.current,
+            epubBlob: blob,
+          });
         })
         .catch(() => {
           if (!cancelled && epubGenIdRef.current === genId) {
@@ -321,7 +336,11 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
     };
   }, []);
 
-  const failedChapterIndices = useMemo(() => findFailedChapterIndices(book), [book]);
+  const failedChapterIndices = useMemo(
+    () => findFailedChapterIndices(book),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [book.kind, book.chapters]
+  );
   const isCurrentChapterFailed = useMemo(() => {
     const ch = book.chapters[chapterIndex];
     return Boolean(ch && isFailedChapter(ch, false));
@@ -331,9 +350,16 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
     if (updatingBook || !book.sourceUrl) return;
     setUpdatingBook(true);
     try {
-      const res = await checkAndUpdateBook(latestBookRef.current, {
-        onProgress: (m) => onNotify(m, 'info'),
-      });
+      const res = await checkAndUpdateBook(
+        {
+          ...latestBookRef.current,
+          bookmarks: bookmarksRef.current,
+          annotations: annotationsRef.current,
+        },
+        {
+          onProgress: (m) => onNotify(m, 'info'),
+        }
+      );
       await onSaveBook(res.book);
       if (res.addedCount > 0) {
         setRawEpubBlob(undefined);
@@ -352,9 +378,16 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
     if (retryingFailed) return;
     setRetryingFailed(true);
     try {
-      const res = await retryFailedChapters(latestBookRef.current, {
-        indices: singleIdx !== undefined ? [singleIdx] : undefined,
-      });
+      const res = await retryFailedChapters(
+        {
+          ...latestBookRef.current,
+          bookmarks: bookmarksRef.current,
+          annotations: annotationsRef.current,
+        },
+        {
+          indices: singleIdx !== undefined ? [singleIdx] : undefined,
+        }
+      );
       if (res.fixedCount > 0) {
         await onSaveBook(res.book);
         setRawEpubBlob(undefined);
@@ -442,10 +475,12 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
   }) => {
     if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
     persistTimerRef.current = window.setTimeout(() => {
+      // 仅落盘轻量化元信息与最新书签/批注引用，避免翻页重写整本正文与 EPUB 二进制
       onSaveBook({
         ...latestBookRef.current,
-        epubBlob: rawEpubBlob || latestBookRef.current.epubBlob,
-        bookmarks,
+        bookmarks: bookmarksRef.current,
+        annotations: annotationsRef.current,
+        payloadHydrated: false,
         lastReadAt: Date.now(),
         progress: {
           ...next,
@@ -565,13 +600,12 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
       }, intervalMs);
       return () => window.clearInterval(timer);
     }
-    // 滚动模式：找到阅读器内唯一纵向滚动容器并匀速推进
+    // 滚动模式：通过 NativeReader 暴露的 scrollBy 匀速推进纵向阅读容器
     let rafId = 0;
     const step = () => {
-      const scroller = document.querySelector<HTMLElement>('.overflow-y-auto.scrollbar-thin');
-      if (scroller && !useFoliate) {
+      if (!useFoliate) {
         const speedPx = 0.25 + autoReadSpeed * 0.22;
-        scroller.scrollTop += speedPx;
+        nativeRef.current?.scrollBy(speedPx);
       }
       rafId = requestAnimationFrame(step);
     };
@@ -620,9 +654,9 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
     }
     onSaveBook({
       ...latestBookRef.current,
-      epubBlob: rawEpubBlob || latestBookRef.current.epubBlob,
-      bookmarks,
-      annotations,
+      bookmarks: bookmarksRef.current,
+      annotations: annotationsRef.current,
+      payloadHydrated: false,
       lastReadAt: Date.now(),
       progress: {
         chapterIndex,
@@ -717,10 +751,23 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
       }
       if (chapIdx + 1 < displayBookRef.current.chapters.length) {
         const nextCh = chapIdx + 1;
+        const totalCh = Math.max(1, displayBookRef.current.chapters.length);
+        const nextFrac = Math.max(0, Math.min(1, nextCh / totalCh));
         setChapterIndex(nextCh);
         setScrollRatio(0);
+        setFraction(nextFrac);
         setCurrentLabel(displayBookRef.current.chapters[nextCh].title);
-        nativeRef.current?.goToChapter(nextCh, 0);
+        if (useFoliateRef.current) {
+          const tocHref = tocItemsRef.current[nextCh]?.href;
+          void foliateRef.current?.goTo(tocHref ?? nextCh + 1);
+        } else {
+          nativeRef.current?.goToChapter(nextCh, 0);
+        }
+        schedulePersistProgress({
+          chapterIndex: nextCh,
+          scrollRatio: 0,
+          fraction: nextFrac,
+        });
         setTtsParaIdx(0);
         if (ttsPlayingRef.current) {
           setTimeout(() => speakChapterPara(nextCh, 0), 120);
@@ -1011,9 +1058,9 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
     setActiveNoteEditor(null);
     await onSaveBook({
       ...latestBookRef.current,
-      epubBlob: rawEpubBlob || latestBookRef.current.epubBlob,
-      bookmarks,
+      bookmarks: bookmarksRef.current,
       annotations: next,
+      payloadHydrated: false,
       lastReadAt: now,
     });
     onNotify('已保存批注高亮', 'success');
@@ -1025,9 +1072,9 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
     if (activeNoteEditor?.existingId === id) setActiveNoteEditor(null);
     await onSaveBook({
       ...latestBookRef.current,
-      epubBlob: rawEpubBlob || latestBookRef.current.epubBlob,
-      bookmarks,
+      bookmarks: bookmarksRef.current,
       annotations: next,
+      payloadHydrated: false,
     });
     onNotify('已删除批注', 'info');
   };
@@ -1098,8 +1145,9 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
     setBookmarks(next);
     await onSaveBook({
       ...latestBookRef.current,
-      epubBlob: rawEpubBlob || latestBookRef.current.epubBlob,
       bookmarks: next,
+      annotations: annotationsRef.current,
+      payloadHydrated: false,
       lastReadAt: Date.now(),
     });
     onNotify(`已添加书签：${bm.chapterTitle}`, 'success');
@@ -1110,8 +1158,9 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
     setBookmarks(next);
     await onSaveBook({
       ...latestBookRef.current,
-      epubBlob: rawEpubBlob || latestBookRef.current.epubBlob,
       bookmarks: next,
+      annotations: annotationsRef.current,
+      payloadHydrated: false,
     });
   };
 
@@ -1215,6 +1264,8 @@ export const ReaderView = forwardRef<ReaderViewHandle, ReaderViewProps>(function
     setTocItems([]);
     const updated: BookRecord = {
       ...latestBookRef.current,
+      bookmarks: bookmarksRef.current,
+      annotations: annotationsRef.current,
       chapters: res.chapters,
       epubBlob: undefined,
       updatedAt: Date.now(),

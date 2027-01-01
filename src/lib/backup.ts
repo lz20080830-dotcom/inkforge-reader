@@ -13,7 +13,8 @@ import {
   saveStoredRulesBulk,
   type StoredComicImage,
 } from './storage';
-import { initRulesStore } from './rules';
+import { reloadRulesStore } from './rules';
+import { reloadReplaceRules } from './purify';
 import { getScrapeSettings, updateScrapeSettings } from './scrapeSettings';
 import { loadTtsPrefs, saveTtsPrefs } from './tts';
 import { loadShelfFolders, saveShelfFolders } from './folders';
@@ -271,6 +272,7 @@ export async function restoreBackupArchive(
     const raw = await replaceFile.async('string');
     if (raw.trim()) {
       localStorage.setItem(REPLACE_RULES_KEY, raw);
+      reloadReplaceRules();
       replaceRulesRestored = true;
     }
   }
@@ -296,7 +298,7 @@ export async function restoreBackupArchive(
         await saveStoredRulesBulk(rules);
         rulesRestored = rules.length;
       }
-      initRulesStore();
+      await reloadRulesStore();
     }
   }
 
@@ -520,6 +522,9 @@ export async function downloadWebDavBackup(cfg: WebDavConfig, item: WebDavFileIt
       : new URL(item.href, dirUrl).toString();
   } catch {
     targetUrl = `${dirUrl}${encodeURIComponent(item.name)}`;
+  }
+  if (new URL(targetUrl).origin !== new URL(dirUrl).origin) {
+    throw new Error('安全校验失败：WebDAV 备份文件链接与配置服务器不同源，已拒绝发送凭据');
   }
   const res = await webdavRequest({
     url: targetUrl,

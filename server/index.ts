@@ -1,7 +1,106 @@
+import dns from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
+import net from 'node:net';
 import zlib from 'node:zlib';
 import iconv from 'iconv-lite';
+
+const MAX_JSON_REQ_BYTES = 256 * 1024;
+const MAX_WEBDAV_REQ_BYTES = 20 * 1024 * 1024;
+const MAX_FETCH_RESP_BYTES = 15 * 1024 * 1024;
+const MAX_WEBDAV_RESP_BYTES = 64 * 1024 * 1024;
+const MAX_DECOMPRESS_BYTES = 20 * 1024 * 1024;
+const ALLOW_PRIVATE_PROXY = process.env.INKFORGE_ALLOW_PRIVATE_PROXY === '1';
+
+function isPrivateIpv4(ip: string): boolean {
+  const parts = ip.split('.').map((n) => Number(n));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+function isPrivateIp(rawIp: string): boolean {
+  const ip = rawIp.trim().toLowerCase().replace(/^\[/, '').replace(/\]$/, '').split('%')[0];
+  const ver = net.isIP(ip);
+  if (ver === 4) return isPrivateIpv4(ip);
+  if (ver === 6) {
+    if (ip === '::' || ip === '::1') return true;
+    if (ip.startsWith('::ffff:')) {
+      const mapped = ip.slice(7);
+      if (net.isIP(mapped) === 4) return isPrivateIpv4(mapped);
+    }
+    const head = ip.split(':')[0] || '';
+    if (/^(fc|fd|ff)/.test(head)) return true;
+    if (/^fe[89ab]/.test(head)) return true;
+    return false;
+  }
+  return true;
+}
+
+async function assertSafeTargetUrl(parsed: URL, allowPrivateNetwork: boolean): Promise<void> {
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`不支持的协议: ${parsed.protocol}`);
+  }
+  if (allowPrivateNetwork || ALLOW_PRIVATE_PROXY) return;
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'localhost' || host.endsWith('.localhost')) {
+    throw new Error('安全策略：禁止抓取本机或内网地址');
+  }
+  if (net.isIP(host.replace(/^\[/, '').replace(/\]$/, ''))) {
+    if (isPrivateIp(host)) {
+      throw new Error('安全策略：禁止抓取本机或内网地址');
+    }
+    return;
+  }
+  try {
+    const addrs = await dns.lookup(host, { all: true });
+    if (addrs.some((a) => isPrivateIp(a.address))) {
+      throw new Error('安全策略：目标域名解析到内网或回环地址，已拦截');
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('安全策略：')) throw err;
+    // DNS 临时解析异常交由后续 socket 连接统一报错
+  }
+}
+
+function resolveAllowedOrigin(req: http.IncomingMessage): string | null {
+  const origin = req.headers.origin;
+  if (!origin) return null;
+  try {
+    const u = new URL(origin);
+    if (u.protocol === 'tauri:' && u.hostname === 'localhost') return origin;
+    if (
+      (u.protocol === 'http:' || u.protocol === 'https:') &&
+      (u.hostname === 'localhost' ||
+        u.hostname === '127.0.0.1' ||
+        u.hostname === '[::1]' ||
+        u.hostname === '::1' ||
+        u.hostname === 'tauri.localhost')
+    ) {
+      return origin;
+    }
+  } catch {
+    // invalid origin
+  }
+  return null;
+}
+
+function stripSensitiveHeaders(headers?: Record<string, string>): Record<string, string> | undefined {
+  if (!headers) return undefined;
+  const clean: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) {
+    const lower = k.toLowerCase();
+    if (lower === 'authorization' || lower === 'cookie') continue;
+    clean[k] = v;
+  }
+  return clean;
+}
 
 const PORT = Number(process.env.PORT || 3456);
 const DEFAULT_UA =
@@ -47,10 +146,12 @@ function detectClientRedirect(html: string, baseUrl: string): string | null {
   const metaMatch = html.match(
     /<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]+content\s*=\s*["'][^"']*url\s*=\s*([^"';>\s]+)/i
   );
-  if (metaMatch?.[1] && !/^javascript:/i.test(metaMatch[1])) {
+  if (metaMatch?.[1]) {
     try {
-      const next = new URL(metaMatch[1], baseUrl).toString();
-      if (next !== baseUrl) return next;
+      const next = new URL(metaMatch[1], baseUrl);
+      if ((next.protocol === 'http:' || next.protocol === 'https:') && next.toString() !== baseUrl) {
+        return next.toString();
+      }
     } catch {
       // ignore
     }
@@ -59,10 +160,12 @@ function detectClientRedirect(html: string, baseUrl: string): string | null {
     const jsMatch = html.match(
       /(?:window\.)?location(?:\.href\s*=|\s*\.replace\s*\()\s*["']([^"']+)["']/i
     );
-    if (jsMatch?.[1] && !/^javascript:/i.test(jsMatch[1])) {
+    if (jsMatch?.[1]) {
       try {
-        const next = new URL(jsMatch[1], baseUrl).toString();
-        if (next !== baseUrl) return next;
+        const next = new URL(jsMatch[1], baseUrl);
+        if ((next.protocol === 'http:' || next.protocol === 'https:') && next.toString() !== baseUrl) {
+          return next.toString();
+        }
       } catch {
         // ignore
       }
@@ -142,15 +245,15 @@ function diagnoseError(status: number, html: string): string | undefined {
   return undefined;
 }
 
-function decompress(buf: Buffer, encoding?: string): Buffer {
+function decompress(buf: Buffer, encoding?: string, maxOutputBytes = MAX_DECOMPRESS_BYTES): Buffer {
   const enc = (encoding || '').toLowerCase();
-  if (enc.includes('gzip')) return zlib.gunzipSync(buf);
-  if (enc.includes('br')) return zlib.brotliDecompressSync(buf);
+  if (enc.includes('gzip')) return zlib.gunzipSync(buf, { maxOutputLength: maxOutputBytes });
+  if (enc.includes('br')) return zlib.brotliDecompressSync(buf, { maxOutputLength: maxOutputBytes });
   if (enc.includes('deflate')) {
     try {
-      return zlib.inflateSync(buf);
+      return zlib.inflateSync(buf, { maxOutputLength: maxOutputBytes });
     } catch {
-      return zlib.inflateRawSync(buf);
+      return zlib.inflateRawSync(buf, { maxOutputLength: maxOutputBytes });
     }
   }
   return buf;
@@ -181,16 +284,39 @@ function expandGbkPlaceholders(text: string): string {
   return text.replace(/\{\{gbk:([\s\S]*?)\}\}/g, (_, kw: string) => encodeGbkPercent(kw));
 }
 
-function readRequestBody(req: http.IncomingMessage): Promise<string> {
+function readRequestBody(req: http.IncomingMessage, maxBytes = MAX_JSON_REQ_BYTES): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')));
-    req.on('error', reject);
+    let total = 0;
+    let settled = false;
+    req.on('data', (chunk: Buffer) => {
+      if (settled) return;
+      total += chunk.length;
+      if (total > maxBytes) {
+        settled = true;
+        const err = new Error(`请求体超过 ${(maxBytes / 1024).toFixed(0)} KB 限制`);
+        req.destroy(err);
+        reject(err);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (!settled) {
+        settled = true;
+        resolve(Buffer.concat(chunks).toString('utf-8'));
+      }
+    });
+    req.on('error', (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
   });
 }
 
-function fetchRaw(
+async function fetchRaw(
   targetUrl: string,
   referer?: string,
   redirectsLeft = 8,
@@ -201,16 +327,21 @@ function fetchRaw(
     timeoutMs?: number;
     headers?: Record<string, string>;
     skipCookies?: boolean;
+    maxBytes?: number;
+    allowPrivateNetwork?: boolean;
   }
 ): Promise<{ status: number; finalUrl: string; contentType: string; buffer: Buffer }> {
+  let parsed: URL;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    throw new Error(`无效网址: ${targetUrl}`);
+  }
+  const allowPrivate = Boolean(options?.allowPrivateNetwork);
+  await assertSafeTargetUrl(parsed, allowPrivate);
+  const maxBytes = options?.maxBytes ?? MAX_FETCH_RESP_BYTES;
+
   return new Promise((resolve, reject) => {
-    let parsed: URL;
-    try {
-      parsed = new URL(targetUrl);
-    } catch {
-      reject(new Error(`无效网址: ${targetUrl}`));
-      return;
-    }
 
     const method = (options?.method || 'GET').toUpperCase();
     const hasBody = options?.body !== undefined && options?.body !== null;
@@ -254,11 +385,20 @@ function fetchRaw(
         const location = res.headers.location;
         if (location && [301, 302, 303, 307, 308].includes(status) && redirectsLeft > 0) {
           res.resume();
-          const nextUrl = new URL(location, targetUrl).toString();
-          fetchRaw(nextUrl, referer || targetUrl, redirectsLeft - 1, {
+          let nextParsed: URL;
+          try {
+            nextParsed = new URL(location, targetUrl);
+          } catch {
+            reject(new Error(`重定向地址无效: ${location}`));
+            return;
+          }
+          const sameOrigin = nextParsed.origin === parsed.origin;
+          fetchRaw(nextParsed.toString(), referer || targetUrl, redirectsLeft - 1, {
             timeoutMs,
-            headers: options?.headers,
+            headers: sameOrigin ? options?.headers : stripSensitiveHeaders(options?.headers),
             skipCookies: options?.skipCookies,
+            maxBytes,
+            allowPrivateNetwork: allowPrivate,
             method: status === 307 || status === 308 ? method : 'GET',
             body: status === 307 || status === 308 ? options?.body : undefined,
             contentType: status === 307 || status === 308 ? options?.contentType : undefined,
@@ -266,15 +406,46 @@ function fetchRaw(
           return;
         }
 
+        const contentLengthHeader = Number(res.headers['content-length'] || 0);
+        if (Number.isFinite(contentLengthHeader) && contentLengthHeader > maxBytes) {
+          const err = new Error(`资源体积超过 ${(maxBytes / (1024 * 1024)).toFixed(0)}MB 限制`);
+          res.destroy(err);
+          req.destroy(err);
+          reject(err);
+          return;
+        }
+
         const chunks: Buffer[] = [];
-        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        let receivedBytes = 0;
+        let settled = false;
+        res.on('data', (chunk: Buffer) => {
+          if (settled) return;
+          receivedBytes += chunk.length;
+          if (receivedBytes > maxBytes) {
+            settled = true;
+            const err = new Error(`资源体积超过 ${(maxBytes / (1024 * 1024)).toFixed(0)}MB 限制`);
+            res.destroy(err);
+            req.destroy(err);
+            reject(err);
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on('error', (err) => {
+          if (!settled) {
+            settled = true;
+            reject(new Error(`读取上游响应流失败: ${err.message}`));
+          }
+        });
         res.on('end', () => {
+          if (settled) return;
+          settled = true;
           try {
             const raw = Buffer.concat(chunks);
             const ce = Array.isArray(res.headers['content-encoding'])
               ? res.headers['content-encoding'][0]
               : res.headers['content-encoding'];
-            const buffer = decompress(raw, ce);
+            const buffer = decompress(raw, ce, Math.max(maxBytes, MAX_DECOMPRESS_BYTES));
             const ct = Array.isArray(res.headers['content-type'])
               ? res.headers['content-type'][0]
               : res.headers['content-type'] || '';
@@ -333,29 +504,42 @@ function sniffImageMime(buf: Buffer): string | null {
   return null;
 }
 
-function sendJson(res: http.ServerResponse, status: number, payload: unknown) {
-  res.writeHead(status, {
+function sendJson(req: http.IncomingMessage, res: http.ServerResponse, status: number, payload: unknown) {
+  const allowedOrigin = resolveAllowedOrigin(req);
+  const headers: Record<string, string> = {
     'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'Content-Type',
-  });
+    Vary: 'Origin',
+  };
+  if (allowedOrigin) {
+    headers['Access-Control-Allow-Origin'] = allowedOrigin;
+    headers['Access-Control-Allow-Headers'] = 'Content-Type';
+  }
+  res.writeHead(status, headers);
   res.end(JSON.stringify(payload));
 }
 
 const server = http.createServer(async (req, res) => {
+  const allowedOrigin = resolveAllowedOrigin(req);
+  if (req.headers.origin && !allowedOrigin) {
+    res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8', Vary: 'Origin' });
+    res.end(JSON.stringify({ error: '禁止跨域访问本地代理服务' }));
+    return;
+  }
   if (req.method === 'OPTIONS') {
-    res.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
+    const headers: Record<string, string> = {
       'Access-Control-Allow-Headers': 'Content-Type',
       'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-    });
+      Vary: 'Origin',
+    };
+    if (allowedOrigin) headers['Access-Control-Allow-Origin'] = allowedOrigin;
+    res.writeHead(204, headers);
     res.end();
     return;
   }
 
   const reqUrl = new URL(req.url || '/', `http://127.0.0.1:${PORT}`);
   if (reqUrl.pathname === '/api/health') {
-    sendJson(res, 200, { ok: true, service: 'inkforge-reader-proxy', version: '1.0.0' });
+    sendJson(req, res, 200, { ok: true, service: 'inkforge-reader-proxy', version: '1.0.0' });
     return;
   }
 
@@ -372,7 +556,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST') {
       try {
-        const rawJson = await readRequestBody(req);
+        const rawJson = await readRequestBody(req, MAX_JSON_REQ_BYTES);
         const payload = JSON.parse(rawJson || '{}') as Record<string, unknown>;
         target = typeof payload.url === 'string' ? payload.url : target;
         encodingHint = typeof payload.encoding === 'string' ? payload.encoding : encodingHint;
@@ -386,13 +570,13 @@ const server = http.createServer(async (req, res) => {
         }
         skipCookies = Boolean(payload.skipCookies);
       } catch {
-        sendJson(res, 400, { error: '请求体 JSON 解析失败' });
+        sendJson(req, res, 400, { error: '请求体 JSON 解析失败或体积超限' });
         return;
       }
     }
 
     if (!target) {
-      sendJson(res, 400, { error: '缺少 url 参数' });
+      sendJson(req, res, 400, { error: '缺少 url 参数' });
       return;
     }
     try {
@@ -421,7 +605,7 @@ const server = http.createServer(async (req, res) => {
         });
         decoded = decodeBuffer(raw.buffer, raw.contentType, encodingHint);
       }
-      sendJson(res, 200, {
+      sendJson(req, res, 200, {
         status: raw.status,
         finalUrl: raw.finalUrl,
         contentType: raw.contentType,
@@ -430,19 +614,19 @@ const server = http.createServer(async (req, res) => {
         errorHint: diagnoseError(raw.status, decoded.html),
       });
     } catch (err) {
-      sendJson(res, 502, { error: err instanceof Error ? err.message : String(err) });
+      sendJson(req, res, 502, { error: err instanceof Error ? err.message : String(err) });
     }
     return;
   }
 
   if (reqUrl.pathname === '/api/webdav' && req.method === 'POST') {
     try {
-      const rawJson = await readRequestBody(req);
+      const rawJson = await readRequestBody(req, MAX_WEBDAV_REQ_BYTES);
       const payload = JSON.parse(rawJson || '{}') as Record<string, unknown>;
       const target = typeof payload.url === 'string' ? payload.url : '';
       const method = typeof payload.method === 'string' ? payload.method : 'PROPFIND';
       if (!target) {
-        sendJson(res, 400, { error: '缺少 WebDAV url 参数' });
+        sendJson(req, res, 400, { error: '缺少 WebDAV url 参数' });
         return;
       }
       const extraHeaders: Record<string, string> = {};
@@ -466,9 +650,11 @@ const server = http.createServer(async (req, res) => {
         timeoutMs: typeof payload.timeoutSecs === 'number' ? payload.timeoutSecs * 1000 : 60000,
         headers: extraHeaders,
         skipCookies: true,
+        maxBytes: MAX_WEBDAV_RESP_BYTES,
+        allowPrivateNetwork: true,
       });
       const asBase64 = Boolean(payload.responseAsBase64);
-      sendJson(res, 200, {
+      sendJson(req, res, 200, {
         status: raw.status,
         ok: raw.status >= 200 && raw.status < 300,
         contentType: raw.contentType,
@@ -476,7 +662,7 @@ const server = http.createServer(async (req, res) => {
         bodyBase64: asBase64 ? raw.buffer.toString('base64') : undefined,
       });
     } catch (err) {
-      sendJson(res, 502, { error: err instanceof Error ? err.message : String(err) });
+      sendJson(req, res, 502, { error: err instanceof Error ? err.message : String(err) });
     }
     return;
   }
@@ -485,33 +671,30 @@ const server = http.createServer(async (req, res) => {
     const target = reqUrl.searchParams.get('url') || '';
     const referer = reqUrl.searchParams.get('referer') || undefined;
     if (!target) {
-      sendJson(res, 400, { error: '缺少 url 参数' });
+      sendJson(req, res, 400, { error: '缺少 url 参数' });
       return;
     }
     try {
-      const raw = await fetchRaw(target, referer);
-      if (raw.buffer.length > 15 * 1024 * 1024) {
-        sendJson(res, 413, { error: '资源体积超过 15MB 限制' });
-        return;
-      }
+      const raw = await fetchRaw(target, referer, 8, { maxBytes: MAX_FETCH_RESP_BYTES });
       let mime = (raw.contentType.split(';')[0].trim() || 'application/octet-stream').toLowerCase();
       if (!mime.startsWith('image/')) {
         const sniffed = sniffImageMime(raw.buffer);
         if (sniffed) mime = sniffed;
       }
-      sendJson(res, 200, {
+      sendJson(req, res, 200, {
         status: raw.status,
         finalUrl: raw.finalUrl,
         contentType: mime,
         dataUrl: `data:${mime};base64,${raw.buffer.toString('base64')}`,
       });
     } catch (err) {
-      sendJson(res, 502, { error: err instanceof Error ? err.message : String(err) });
+      const msg = err instanceof Error ? err.message : String(err);
+      sendJson(req, res, msg.includes('超过') ? 413 : 502, { error: msg });
     }
     return;
   }
 
-  sendJson(res, 404, { error: '接口不存在' });
+  sendJson(req, res, 404, { error: '接口不存在' });
 });
 
 server.listen(PORT, '127.0.0.1', () => {

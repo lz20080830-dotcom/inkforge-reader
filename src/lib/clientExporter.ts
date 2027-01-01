@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { exportBookBlob } from './exporters';
 import { isAndroidEnvironment, isTauriEnvironment } from './fetcher';
 import { purifyBook } from './purify';
-import { loadReaderSettings } from './storage';
+import { hydrateBook, loadReaderSettings } from './storage';
 import './androidBridge';
 import type { BookRecord, ExportFormat, SaveFileResponse } from '../types';
 
@@ -243,13 +243,14 @@ export async function saveExportedBook(
   format: ExportFormat,
   options: { preferShareOnAndroid?: boolean; useDialogOnDesktop?: boolean; skipPurify?: boolean } = {}
 ): Promise<ExportResult> {
-  let targetBook = book;
+  const hydrated = await hydrateBook(book);
+  let targetBook = hydrated;
   if (
-    book.kind !== 'comic' &&
+    hydrated.kind !== 'comic' &&
     !options.skipPurify &&
     loadReaderSettings().purifyEnabled !== false
   ) {
-    const purified = purifyBook(book);
+    const purified = purifyBook(hydrated);
     if (purified.changed) {
       targetBook = { ...purified.book, epubBlob: undefined };
     }

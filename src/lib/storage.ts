@@ -37,6 +37,7 @@ export interface StoredBookPayload {
 
 export interface ScrapeCheckpointRecord {
   id: string;
+  bookId?: string;
   sourceUrl: string;
   title: string;
   kind: 'novel' | 'comic';
@@ -125,8 +126,11 @@ export function toLightweightBookMeta(book: BookRecord): BookRecord {
   };
 }
 
+let dbPromise: Promise<IDBDatabase> | null = null;
+
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -150,9 +154,27 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_CUSTOM_FONTS, { keyPath: 'id' });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      db.onclose = () => {
+        dbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error);
+    };
+    req.onblocked = () => {
+      dbPromise = null;
+      reject(new Error('IndexedDB 被其他标签页阻塞'));
+    };
   });
+  return dbPromise;
 }
 
 async function migrateLegacyBooksInBackground(legacyBooks: BookRecord[]): Promise<void> {
@@ -164,13 +186,20 @@ async function migrateLegacyBooksInBackground(legacyBooks: BookRecord[]): Promis
         const tx = db.transaction([STORE_BOOKS, STORE_BOOK_PAYLOADS], 'readwrite');
         const payloadStore = tx.objectStore(STORE_BOOK_PAYLOADS);
         const bookStore = tx.objectStore(STORE_BOOKS);
-        payloadStore.put({
-          bookId: full.id,
-          chapters: full.chapters,
-          epubBlob: full.epubBlob,
-          updatedAt: full.updatedAt || Date.now(),
-        } satisfies StoredBookPayload);
-        bookStore.put(toLightweightBookMeta(full));
+        // 事务内重查最新记录，避免把已删除书籍复活或用旧快照覆盖新阅读进度
+        const curReq = bookStore.get(full.id);
+        curReq.onsuccess = () => {
+          const current = curReq.result as BookRecord | undefined;
+          if (!current) return;
+          if (!((current.chapters && current.chapters.length > 0) || current.epubBlob)) return;
+          payloadStore.put({
+            bookId: current.id,
+            chapters: current.chapters,
+            epubBlob: current.epubBlob,
+            updatedAt: current.updatedAt || Date.now(),
+          } satisfies StoredBookPayload);
+          bookStore.put(toLightweightBookMeta(current));
+        };
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });

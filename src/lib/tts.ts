@@ -287,25 +287,20 @@ export function stopTts(): void {
   }
 }
 
-function speakSystemFallback(
-  text: string,
+function speakSystemChunk(
+  chunk: string,
   rate: number,
   voiceURI: string | undefined,
-  onEnd?: () => void,
+  onDone: () => void,
   onError?: (err: string) => void
 ): boolean {
-  const cleanText = text.trim();
-  if (!cleanText) {
-    onEnd?.();
-    return true;
-  }
   const id = `tts_${Date.now()}_${++utteranceSeq}`;
   activeUtteranceId = id;
-  activeOnEnd = onEnd || null;
+  activeOnEnd = onDone;
 
   if (isAndroidTtsAvailable() && window.AndroidTTS) {
     try {
-      const ok = window.AndroidTTS.speak(cleanText, rate, id);
+      const ok = window.AndroidTTS.speak(chunk, rate, id);
       if (ok) return true;
     } catch {
       // 继续尝试 Web Speech 回退
@@ -314,7 +309,7 @@ function speakSystemFallback(
 
   if (isWebSpeechSupported()) {
     try {
-      const utter = new SpeechSynthesisUtterance(cleanText);
+      const utter = new SpeechSynthesisUtterance(chunk);
       utter.rate = rate;
       utter.lang = 'zh-CN';
       const voices = window.speechSynthesis.getVoices();
@@ -353,6 +348,39 @@ function speakSystemFallback(
   activeOnEnd = null;
   onError?.('当前设备未检测到可用的语音朗读引擎');
   return false;
+}
+
+function speakSystemFallback(
+  text: string,
+  rate: number,
+  voiceURI: string | undefined,
+  onEnd?: () => void,
+  onError?: (err: string) => void
+): boolean {
+  const chunks = splitTextForTts(text, 180);
+  if (chunks.length === 0) {
+    onEnd?.();
+    return true;
+  }
+  const mySession = sessionSeq;
+  const speakAt = (idx: number): boolean => {
+    if (sessionSeq !== mySession) return false;
+    if (idx >= chunks.length) {
+      onEnd?.();
+      return true;
+    }
+    return speakSystemChunk(
+      chunks[idx],
+      rate,
+      voiceURI,
+      () => {
+        if (sessionSeq !== mySession) return;
+        speakAt(idx + 1);
+      },
+      onError
+    );
+  };
+  return speakAt(0);
 }
 
 export interface SpeakTextOptions {
