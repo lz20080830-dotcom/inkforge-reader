@@ -2,10 +2,13 @@
 
 跨平台网络小说与漫画抓取、多格式电子书打包及沉浸式阅读器，基于 **Tauri v2 + React 18 + TypeScript + `foliate-js`** 构建，支持 **Windows 桌面端** 与 **Android 移动端**。
 
-当前版本：**v1.2.2**　｜　[下载最新版本（Windows / Android）](https://github.com/lz20080830-dotcom/inkforge-reader/releases)　｜　许可证：[MIT License](./LICENSE)
+当前版本：**v1.2.3**　｜　[下载最新版本（Windows / Android）](https://github.com/lz20080830-dotcom/inkforge-reader/releases)　｜　许可证：[MIT License](./LICENSE)
 
 ## 核心功能
 
+- **Android 手机桌面小组件（v1.2.3 新增）**
+  - **双尺寸宣纸/墨夜自适应桌面微件**：内置 **「续读快捷卡（4×2）」**（展示最近阅读精装封面、章节与进度条，底部配齐 `书架 / 搜书 / 抓书 / 导入` 四枚大触控胶囊按钮）与 **「极简续读条（4×1）」**（紧凑单行胶囊，左点秒回上次章节，右设 `续读 / 搜书 / 导入` 大按钮），支持长按自由拉动尺寸与系统深浅色自动切换。
+  - **实时同步与应用内一键固定**：阅读章节进度、新书入库自动实时同步至手机桌面并动态绘制精装封面；应用内提供「手机桌面小组件」日夜双主题实时交互预览与一键添加到手机桌面入口。
 - **全站交互打磨与无障碍升级（v1.2.2）**
   - **Portal 自适应书架菜单**：移动端采用不透底宣纸底部操作抽屉（解决窄屏裁切问题），桌面端自动按视口边界钳制定位，支持 `Esc` 与系统返回键关闭。
   - **全站统一应用内确认弹窗**：以 `ConfirmDialog` 统一替代原生 `window.confirm`，覆盖删除书籍、解散文件夹、清空/恢复规则、WebDAV 覆盖与还原设置等关键操作。
@@ -39,7 +42,7 @@
 - `server/`：本地 Web 开发模式抓取代理服务
 - `rules/`：内置精选小说书源、漫画书源与搜索规则库（已去杂合规筛选）
 - `public/fonts/`：内置 `寒蝉龙藏楷书` 字体文件
-- `src-tauri/`：Tauri v2 Rust 原生壳与 Android 原生桥接代码（`MainActivity.kt`）
+- `src-tauri/`：Tauri v2 Rust 原生壳与 Android 原生桥接代码（`MainActivity.kt`、`InkForgeWidget.kt`）
 - `scripts/verify-core.mjs`：覆盖核心链路的自动化验证脚本
 
 ## 常用命令

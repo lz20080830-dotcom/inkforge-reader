@@ -8,6 +8,7 @@ import {
   Loader2,
   Search,
   SlidersHorizontal,
+  Smartphone,
 } from 'lucide-react';
 import { BookshelfView, type BookshelfViewHandle } from './components/BookshelfView';
 import { SearchView, type PendingSearchRequest, type SearchViewHandle } from './components/SearchView';
@@ -15,6 +16,13 @@ import { ScraperView, type PendingScrapeRequest } from './components/ScraperView
 import { RulesView, type RulesViewHandle } from './components/RulesView';
 import { ReaderView, type ReaderViewHandle } from './components/ReaderView';
 import { ComicReaderView } from './components/ComicReaderView';
+import { DesktopWidgetModal } from './components/DesktopWidgetModal';
+import {
+  consumePendingAndroidWidgetAction,
+  parseWidgetActionJson,
+  syncAndroidWidgetState,
+  type WidgetActionKind,
+} from './lib/androidBridge';
 import {
   deleteBook,
   getBook,
@@ -61,14 +69,18 @@ export default function App() {
   const [pendingScrape, setPendingScrape] = useState<PendingScrapeRequest | null>(null);
   const [pendingSearch, setPendingSearch] = useState<PendingSearchRequest | null>(null);
   const [rulesSubTab, setRulesSubTab] = useState<'sources' | 'purify'>('sources');
+  const [widgetModalOpen, setWidgetModalOpen] = useState(false);
+  const [openImportNonce, setOpenImportNonce] = useState(0);
 
   const shelfRef = useRef<BookshelfViewHandle>(null);
   const readerRef = useRef<ReaderViewHandle>(null);
   const searchRef = useRef<SearchViewHandle>(null);
   const rulesRef = useRef<RulesViewHandle>(null);
+  const booksRef = useRef<BookRecord[]>(books);
+  booksRef.current = books;
   const lastBackPressRef = useRef(0);
-  const stateRef = useRef({ tab, hasActiveBook: Boolean(activeBook) });
-  stateRef.current = { tab, hasActiveBook: Boolean(activeBook) };
+  const stateRef = useRef({ tab, hasActiveBook: Boolean(activeBook), widgetModalOpen });
+  stateRef.current = { tab, hasActiveBook: Boolean(activeBook), widgetModalOpen };
 
   const notify = (message: string, tone: ToastState['tone'] = 'info') => {
     setToast({ message, tone });
@@ -104,6 +116,10 @@ export default function App() {
   // 注册 Android 分层系统返回键处理器（逐级回退，书架双击才退桌面）
   useEffect(() => {
     window.__inkforgeHandleBack = () => {
+      if (stateRef.current.widgetModalOpen) {
+        setWidgetModalOpen(false);
+        return 'handled';
+      }
       if (stateRef.current.hasActiveBook && readerRef.current) {
         if (readerRef.current.handleBack()) return 'handled';
       }
@@ -144,14 +160,74 @@ export default function App() {
     try {
       const list = await listBooks();
       setBooks(list);
+      return list;
     } catch (err) {
       notify(`读取书架失败: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      return [] as BookRecord[];
+    }
+  };
+
+  const executeWidgetAction = (
+    action: WidgetActionKind,
+    bookId?: string,
+    bookPool?: BookRecord[]
+  ) => {
+    setWidgetModalOpen(false);
+    const pool = bookPool ?? booksRef.current;
+    if (action === 'continue') {
+      const sorted = [...pool].sort(
+        (a, b) => (b.lastReadAt || b.updatedAt) - (a.lastReadAt || a.updatedAt)
+      );
+      const target = (bookId ? sorted.find((b) => b.id === bookId) : undefined) || sorted[0];
+      if (target) {
+        void handleOpenBook(target);
+      } else {
+        setActiveBook(null);
+        setTab('shelf');
+        notify('书架暂无藏书，可先搜书或导入本地书籍', 'info');
+      }
+      return;
+    }
+    setActiveBook(null);
+    if (action === 'shelf') {
+      setTab('shelf');
+    } else if (action === 'search') {
+      setTab('search');
+    } else if (action === 'scraper') {
+      setTab('scraper');
+    } else if (action === 'import') {
+      setTab('shelf');
+      setOpenImportNonce(Date.now());
     }
   };
 
   useEffect(() => {
-    refreshShelf();
+    void (async () => {
+      const loaded = await refreshShelf();
+      const pending = consumePendingAndroidWidgetAction();
+      if (pending) {
+        executeWidgetAction(pending.action, pending.bookId, loaded);
+      }
+    })();
+    window.__inkforgeHandleWidgetAction = (payloadJson: string) => {
+      const parsed = parseWidgetActionJson(payloadJson);
+      if (parsed) {
+        executeWidgetAction(parsed.action, parsed.bookId);
+      }
+    };
+    return () => {
+      delete window.__inkforgeHandleWidgetAction;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 自动将最近阅读书籍、封面与进度实时同步至 Android 桌面小组件
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      syncAndroidWidgetState(books, activeBook);
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [books, activeBook]);
 
   const handleSaveBook = async (book: BookRecord) => {
     await saveBook(book);
@@ -317,7 +393,7 @@ export default function App() {
                 className={`h-1.5 w-1.5 rounded-full ${isTauri ? 'bg-jade' : 'bg-amber-500'}`}
                 title={isTauri ? 'Tauri 原生模式' : 'Web 本地代理模式'}
               />
-              <span>v1.2.2</span>
+              <span>v1.2.3</span>
             </span>
             <span className="text-[10px] text-ink-400/80">
               {isTauri ? '桌面引擎' : '代理模式'}
@@ -338,7 +414,17 @@ export default function App() {
             墨铸阅读
           </span>
         </div>
-        <span className="font-mono text-[10px] text-ink-400">v1.2.2</span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setWidgetModalOpen(true)}
+            className="inline-flex items-center gap-1 rounded-full border border-paper-line bg-paper-card/90 px-2.5 py-1 text-[11px] font-medium text-brand shadow-sm transition hover:border-seal/40 hover:text-seal active:scale-95"
+          >
+            <Smartphone className="h-3 w-3 text-seal" aria-hidden="true" />
+            <span>小组件</span>
+          </button>
+          <span className="font-mono text-[10px] text-ink-400">v1.2.3</span>
+        </div>
       </header>
 
       {/* 主工作区 */}
@@ -348,6 +434,7 @@ export default function App() {
             <BookshelfView
               ref={shelfRef}
               books={books}
+              openImportNonce={openImportNonce}
               onOpenBook={(book) => void handleOpenBook(book)}
               onImportBook={handleSaveBook}
               onUpdateBooksBulk={handleSaveBooksBulk}
@@ -355,6 +442,7 @@ export default function App() {
               onDeleteBooksBulk={handleDeleteBooksBulk}
               onRefreshAll={handleRefreshAllAfterRestore}
               onGoScraper={() => setTab('scraper')}
+              onOpenWidgetModal={() => setWidgetModalOpen(true)}
               onNotify={notify}
             />
           )}
@@ -502,11 +590,22 @@ export default function App() {
         />
       )}
 
+      {/* 手机桌面小组件可视化预览与一键添加弹窗 */}
+      {widgetModalOpen && (
+        <DesktopWidgetModal
+          books={books}
+          activeBook={activeBook}
+          onTriggerAction={(action, bookId) => executeWidgetAction(action, bookId)}
+          onClose={() => setWidgetModalOpen(false)}
+          onNotify={notify}
+        />
+      )}
+
       {/* 全局 Toast 胶囊提示 */}
       {toast && (
-        <div className="pointer-events-none fixed left-1/2 top-14 z-[60] -translate-x-1/2 px-4">
+        <div className="pointer-events-none fixed inset-x-3 top-14 z-[60] flex justify-center">
           <div
-            className={`animate-fade-in flex max-w-lg items-center gap-2 rounded-full border px-4 py-2 text-xs font-medium shadow-float backdrop-blur-md md:text-sm ${
+            className={`animate-fade-in flex max-w-lg items-center gap-2 rounded-2xl border px-4 py-2 text-xs font-medium shadow-float backdrop-blur-md md:rounded-full md:text-sm ${
               toast.tone === 'error'
                 ? 'border-seal/30 bg-[#fff5f3]/95 text-seal'
                 : toast.tone === 'success'

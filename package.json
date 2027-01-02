@@ -1,6 +1,6 @@
 {
   "name": "inkforge-reader",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "private": true,
   "description": "墨铸阅读 InkForge Reader - 跨平台网络小说抓取、多格式电子书打包与沉浸式阅读器 (Windows + Android via Tauri v2 & foliate-js).",
   "type": "module",

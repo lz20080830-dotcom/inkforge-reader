@@ -1760,6 +1760,124 @@ async function verifyPipeline() {
     const outV120 = execV110(process.execPath, [tsxBinV110, '--input-type=module', '-e', v120Code], { cwd: ROOT, encoding: 'utf-8' });
     assert.ok(outV120.includes('V120_ALL_OK'), `v1.2.0 专项校验失败: ${outV120}`);
     console.log('[通过] v1.2.0 全面升级(书架懒加载/失败章识别/FB2章节提取/WebDAV解析/Cookie请求头/断点队列恢复)校验成功！');
+
+    const v123Code = `
+      import assert from 'node:assert/strict';
+      const syncedPayloads = [];
+      const pinnedKinds = [];
+      let pendingRaw = JSON.stringify({ action: 'continue', bookId: 'b-2', ts: 1700000000 });
+
+      globalThis.window = {
+        AndroidWidget: {
+          isAvailable: () => true,
+          syncState: (json) => syncedPayloads.push(JSON.parse(json)),
+          getStatus: () => JSON.stringify({ ok: true, cardCount: 1, miniCount: 2, pinSupported: true }),
+          requestPin: (kind) => {
+            pinnedKinds.push(kind);
+            return JSON.stringify({ ok: true, pinSupported: true });
+          },
+          consumePendingAction: () => {
+            const cur = pendingRaw;
+            pendingRaw = '';
+            return cur;
+          },
+        },
+      };
+
+      const {
+        isAndroidWidgetSupported,
+        resolveWidgetFeaturedBook,
+        syncAndroidWidgetState,
+        getAndroidWidgetStatus,
+        requestPinAndroidWidget,
+        consumePendingAndroidWidgetAction,
+        parseWidgetActionJson,
+      } = await import('./src/lib/androidBridge.ts');
+
+      assert.equal(isAndroidWidgetSupported(), true);
+
+      const sampleBooks = [
+        {
+          id: 'b-1',
+          title: '旧卷一',
+          author: '甲',
+          description: '',
+          origin: 'imported-txt',
+          chapters: [{ index: 0, title: '第一章 初见', paragraphs: ['正文'], wordCount: 10 }],
+          totalWords: 10,
+          createdAt: 100,
+          updatedAt: 200,
+          lastReadAt: 200,
+          bookmarks: [],
+          progress: { chapterIndex: 0, scrollRatio: 0.2, fraction: 0.25, updatedAt: 200 },
+        },
+        {
+          id: 'b-2',
+          title: '青灯墨韵录',
+          author: '墨铸书坊',
+          description: '',
+          coverDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+          origin: 'imported-epub',
+          chapters: [
+            { index: 0, title: '第一章 夜雨孤灯', paragraphs: ['一'], wordCount: 10 },
+            { index: 1, title: '第二章 竹影松涛', paragraphs: ['二'], wordCount: 10 },
+          ],
+          totalWords: 20,
+          createdAt: 100,
+          updatedAt: 500,
+          lastReadAt: 900,
+          bookmarks: [],
+          progress: { chapterIndex: 1, scrollRatio: 0.5, fraction: 0.59, updatedAt: 900 },
+        },
+      ];
+
+      const featured = resolveWidgetFeaturedBook(sampleBooks, null);
+      assert.equal(featured.book?.id, 'b-2');
+      assert.equal(featured.chapterTitle, '第二章 竹影松涛');
+      assert.equal(featured.progressPct, 59);
+
+      // 首次同步应携带完整封面 base64，二次同封面同步应自动降为 __keep__ 节省跨进程开销
+      syncAndroidWidgetState(sampleBooks, null);
+      assert.equal(syncedPayloads.length, 1);
+      assert.equal(syncedPayloads[0].hasBook, true);
+      assert.equal(syncedPayloads[0].title, '青灯墨韵录');
+      assert.equal(syncedPayloads[0].progressPct, 59);
+      assert.equal(syncedPayloads[0].bookCount, 2);
+      assert.equal(syncedPayloads[0].coverDataUrl, 'data:image/png;base64,iVBORw0KGgo=');
+
+      syncAndroidWidgetState(sampleBooks, null);
+      assert.equal(syncedPayloads.length, 2);
+      assert.equal(syncedPayloads[1].coverDataUrl, '__keep__');
+
+      // 空书架同步
+      syncAndroidWidgetState([], null);
+      assert.equal(syncedPayloads[2].hasBook, false);
+      assert.equal(syncedPayloads[2].bookCount, 0);
+
+      const st = getAndroidWidgetStatus();
+      assert.equal(st.available, true);
+      assert.equal(st.cardCount, 1);
+      assert.equal(st.miniCount, 2);
+      assert.equal(st.pinSupported, true);
+
+      const pinCard = requestPinAndroidWidget('card');
+      const pinMini = requestPinAndroidWidget('mini');
+      assert.equal(pinCard.ok, true);
+      assert.equal(pinMini.ok, true);
+      assert.deepEqual(pinnedKinds, ['card', 'mini']);
+
+      const consumed1 = consumePendingAndroidWidgetAction();
+      assert.equal(consumed1?.action, 'continue');
+      assert.equal(consumed1?.bookId, 'b-2');
+      assert.equal(consumePendingAndroidWidgetAction(), null, '消费后应自动清空防重复触发');
+      assert.equal(parseWidgetActionJson('{"action":"invalid"}'), null);
+      assert.equal(parseWidgetActionJson('{"action":"import"}')?.action, 'import');
+
+      console.log('V123_WIDGET_OK');
+    `;
+    const outV123 = execV110(process.execPath, [tsxBinV110, '--input-type=module', '-e', v123Code], { cwd: ROOT, encoding: 'utf-8' });
+    assert.ok(outV123.includes('V123_WIDGET_OK'), `v1.2.3 桌面小组件校验失败: ${outV123}`);
+    console.log('[通过] v1.2.3 手机桌面小组件(双尺寸状态同步/封面去重缓存/一键固定/冷热深链消费)校验成功！');
   } finally {
     server.close();
   }

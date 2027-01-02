@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 墨铸阅读桌面小组件（深色墨夜主题） -->
+    <color name="widget_bg">#FF171C26</color>
+    <color name="widget_surface">#FF202736</color>
+    <color name="widget_dock_item_bg">#FF252E3E</color>
+    <color name="widget_ripple">#29FFFFFF</color>
+    <color name="widget_cta_ripple">#33FFFFFF</color>
+    <color name="widget_border">#FF2F3A4D</color>
+    <color name="widget_text_primary">#FFEEE9E0</color>
+    <color name="widget_text_secondary">#FF98A3B5</color>
+    <color name="widget_icon_tint">#FFD6CFC2</color>
+    <color name="widget_seal">#FFD3543F</color>
+    <color name="widget_seal_soft">#FF392322</color>
+    <color name="widget_progress_track">#FF2B3547</color>
+    <color name="widget_cta_text">#FFFFFEFA</color>
+</resources>

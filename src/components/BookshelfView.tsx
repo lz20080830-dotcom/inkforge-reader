@@ -21,6 +21,7 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Trash2,
   UploadCloud,
@@ -60,6 +61,7 @@ export interface BookshelfViewHandle {
 
 interface BookshelfViewProps {
   books: BookRecord[];
+  openImportNonce?: number;
   onOpenBook: (book: BookRecord) => void;
   onImportBook: (book: BookRecord) => Promise<void>;
   onUpdateBooksBulk: (books: BookRecord[]) => Promise<void>;
@@ -67,6 +69,7 @@ interface BookshelfViewProps {
   onDeleteBooksBulk: (ids: string[]) => Promise<void>;
   onRefreshAll?: () => Promise<void>;
   onGoScraper: () => void;
+  onOpenWidgetModal?: () => void;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
@@ -175,6 +178,7 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
   function BookshelfView(
     {
       books,
+      openImportNonce,
       onOpenBook,
       onImportBook,
       onUpdateBooksBulk,
@@ -182,6 +186,7 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
       onDeleteBooksBulk,
       onRefreshAll,
       onGoScraper,
+      onOpenWidgetModal,
       onNotify,
     },
     ref
@@ -250,6 +255,13 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
       saveCollapseFolders(next);
       onNotify(next ? '已切换为文件夹折叠视图' : '已切换为全部书籍平铺视图', 'info');
     };
+
+    // 响应桌面小组件「导入」深链直达打开本地导入弹窗
+    useEffect(() => {
+      if (openImportNonce && openImportNonce > 0) {
+        setImportModalOpen(true);
+      }
+    }, [openImportNonce]);
 
     // 如果当前打开的文件夹已不存在，自动返回根书架
     useEffect(() => {
@@ -1209,6 +1221,20 @@ export const BookshelfView = forwardRef<BookshelfViewHandle, BookshelfViewProps>
                         aria-hidden="true"
                       />
                       <span>{updatingAll ? '正在检查追更...' : '一键追更'}</span>
+                    </button>
+                  )}
+                  {onOpenWidgetModal && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        onOpenWidgetModal();
+                      }}
+                      className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-ink-800 transition hover:bg-paper-soft hover:text-brand"
+                    >
+                      <Smartphone className="h-4 w-4 text-seal" aria-hidden="true" />
+                      <span>桌面小组件</span>
                     </button>
                   )}
                   <button

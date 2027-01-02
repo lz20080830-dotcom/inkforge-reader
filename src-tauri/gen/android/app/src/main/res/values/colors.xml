@@ -7,4 +7,19 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+
+    <!-- 墨铸阅读桌面小组件（浅色宣纸主题） -->
+    <color name="widget_bg">#FFFAF7F1</color>
+    <color name="widget_surface">#FFFFFEFA</color>
+    <color name="widget_dock_item_bg">#FFF2ECE0</color>
+    <color name="widget_ripple">#241C2330</color>
+    <color name="widget_cta_ripple">#33FFFFFF</color>
+    <color name="widget_border">#FFE4DDD0</color>
+    <color name="widget_text_primary">#FF1C2330</color>
+    <color name="widget_text_secondary">#FF646E7D</color>
+    <color name="widget_icon_tint">#FF283548</color>
+    <color name="widget_seal">#FFC24531</color>
+    <color name="widget_seal_soft">#FFFBEAE7</color>
+    <color name="widget_progress_track">#FFE7DFCF</color>
+    <color name="widget_cta_text">#FFFFFEFA</color>
 </resources>

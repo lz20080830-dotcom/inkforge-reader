@@ -1,4 +1,8 @@
 <resources>
     <string name="app_name">墨铸阅读</string>
     <string name="main_activity_title">墨铸阅读</string>
+    <string name="widget_card_label">墨铸阅读 · 续读快捷卡</string>
+    <string name="widget_card_desc">展示最近阅读封面与章节进度，底部一键直达书架、搜书、抓书与导入</string>
+    <string name="widget_mini_label">墨铸阅读 · 极简续读条</string>
+    <string name="widget_mini_desc">单行紧凑桌面条，一键继续上次阅读、快速搜书或导入本地书</string>
 </resources>

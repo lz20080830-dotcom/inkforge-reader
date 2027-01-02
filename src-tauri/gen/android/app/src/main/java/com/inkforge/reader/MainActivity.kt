@@ -774,6 +774,33 @@ private class AndroidBookImporter(
   }
 }
 
+private class AndroidWidgetBridge(private val activity: MainActivity) {
+  @JavascriptInterface
+  fun isAvailable(): Boolean = true
+
+  @JavascriptInterface
+  fun syncState(payloadJson: String) {
+    thread(start = true) {
+      InkForgeWidgetStore.syncFromWebJson(activity.applicationContext, payloadJson)
+    }
+  }
+
+  @JavascriptInterface
+  fun getStatus(): String {
+    return InkForgeWidgetStore.getStatusJson(activity.applicationContext)
+  }
+
+  @JavascriptInterface
+  fun requestPin(kind: String): String {
+    return InkForgeWidgetStore.requestPinWidget(activity, kind)
+  }
+
+  @JavascriptInterface
+  fun consumePendingAction(): String {
+    return activity.takePendingWidgetAction()
+  }
+}
+
 class MainActivity : TauriActivity() {
   override val handleBackNavigation: Boolean = false
   private var ttsBridge: AndroidTtsBridge? = null
@@ -781,11 +808,41 @@ class MainActivity : TauriActivity() {
   private var readerBridge: AndroidReaderBridge? = null
   private var bgBridge: AndroidBackgroundBridge? = null
   private var bookImporter: AndroidBookImporter? = null
+  private var widgetBridge: AndroidWidgetBridge? = null
   private var mainWebView: WebView? = null
+  @Volatile
+  private var pendingWidgetActionJson: String? = null
+
+  fun takePendingWidgetAction(): String {
+    synchronized(this) {
+      val current = pendingWidgetActionJson ?: ""
+      pendingWidgetActionJson = null
+      return current
+    }
+  }
+
+  private fun captureWidgetIntent(incoming: Intent?): String? {
+    if (incoming == null) return null
+    val action = incoming.getStringExtra(InkForgeWidgetStore.EXTRA_WIDGET_ACTION)?.trim().orEmpty()
+    if (action.isEmpty()) return null
+    val bookId = incoming.getStringExtra(InkForgeWidgetStore.EXTRA_WIDGET_BOOK_ID)?.trim().orEmpty()
+    incoming.removeExtra(InkForgeWidgetStore.EXTRA_WIDGET_ACTION)
+    incoming.removeExtra(InkForgeWidgetStore.EXTRA_WIDGET_BOOK_ID)
+    val json = JSONObject()
+      .put("action", action)
+      .put("bookId", bookId)
+      .put("ts", System.currentTimeMillis())
+      .toString()
+    synchronized(this) {
+      pendingWidgetActionJson = json
+    }
+    return json
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    captureWidgetIntent(intent)
 
     val paperColor = Color.parseColor("#FAF7F1")
     window.decorView.setBackgroundColor(paperColor)
@@ -831,6 +888,10 @@ class MainActivity : TauriActivity() {
     val importer = AndroidBookImporter(this, webView)
     bookImporter = importer
     webView.addJavascriptInterface(importer, "AndroidBookImporter")
+
+    val widget = AndroidWidgetBridge(this)
+    widgetBridge = widget
+    webView.addJavascriptInterface(widget, "AndroidWidget")
 
     InkForgeForegroundService.onMediaAction = { action ->
       val safe = action.replace(Regex("[^a-z]"), "")
@@ -886,6 +947,28 @@ class MainActivity : TauriActivity() {
     return super.dispatchKeyEvent(event)
   }
 
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    val captured = captureWidgetIntent(intent)
+    if (captured != null) {
+      val quoted = JSONObject.quote(captured)
+      mainWebView?.post {
+        mainWebView?.evaluateJavascript(
+          "(function(){ if (window.__inkforgeHandleWidgetAction) { window.__inkforgeHandleWidgetAction($quoted); return 'ok'; } return 'pending'; })()"
+        ) { res ->
+          if (res?.contains("ok") == true) {
+            synchronized(this@MainActivity) {
+              if (pendingWidgetActionJson == captured) {
+                pendingWidgetActionJson = null
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   override fun onDestroy() {
     InkForgeForegroundService.onMediaAction = null
     ttsBridge?.shutdown()
@@ -896,6 +979,7 @@ class MainActivity : TauriActivity() {
     bookImporter = null
     readerBridge = null
     bgBridge = null
+    widgetBridge = null
     mainWebView = null
     super.onDestroy()
   }
